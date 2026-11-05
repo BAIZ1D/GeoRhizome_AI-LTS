@@ -144,7 +144,7 @@ async function postBatchWithBusyRetry(batch, cfg, now) {
   }
 }
 
-async function encodeInner(bodies, { cfg, now, ensure }) {
+async function encodeInner(bodies, { cfg, now, ensure, onProgress }) {
   if (
     lastStartFailureAt &&
     now() - lastStartFailureAt < num(cfg.cold_timeout_ms, 233000)
@@ -187,6 +187,8 @@ async function encodeInner(bodies, { cfg, now, ensure }) {
       }
     }
     results.push(...out);
+    if (typeof onProgress === "function")
+      onProgress(results.length, bodies.length);
   }
   return results;
 }
@@ -194,7 +196,7 @@ async function encodeInner(bodies, { cfg, now, ensure }) {
 /**
  * Encode chunk bodies to sparse vectors.
  * @param {string[]} bodies
- * @param {{cfg?: object, now?: () => number, ensure?: Function}} [opts]
+ * @param {{cfg?: object, now?: () => number, ensure?: Function, onProgress?: (done:number,total:number)=>void}} [opts]
  * @returns {Promise<{indices: number[], values: number[]}[]>} aligned with bodies
  * @throws {SparseError}
  */
@@ -209,7 +211,9 @@ function encodeSparse(bodies, opts = {}) {
   if (bodies.some((t) => [...String(t)].length > max)) {
     return Promise.reject(new SparseError("SPARSE_E_TOO_LARGE"));
   }
-  const run = chain.then(() => encodeInner(bodies, { cfg, now, ensure }));
+  const run = chain.then(() =>
+    encodeInner(bodies, { cfg, now, ensure, onProgress: opts.onProgress })
+  );
   chain = run.catch(() => {});
   return run;
 }

@@ -227,3 +227,18 @@ test("no input text in console output", async () => {
   const all = JSON.stringify([...w.mock.calls, ...l.mock.calls]);
   expect(all).not.toContain("TOPSECRET");
 });
+
+test("onProgress fires once per HTTP batch (16,32,40 of 40)", async () => {
+  await up();
+  const texts = Array.from({ length: 40 }, (_, i) => `t${i}`);
+  const seen = [];
+  await encodeSparse(texts, {
+    cfg: baseCfg,
+    onProgress: (d, t) => seen.push([d, t]),
+  });
+  expect(seen).toEqual([
+    [16, 40],
+    [32, 40],
+    [40, 40],
+  ]);
+});

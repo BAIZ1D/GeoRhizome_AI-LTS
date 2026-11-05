@@ -68,3 +68,58 @@ test("empty table with sparse columns -> missing", async () => {
   await t.delete("id = '1'");
   expect(await sparseStatus(t)).toBe("missing");
 });
+
+describe("sparseCounts / effectiveHybrid", () => {
+  const {
+    sparseCounts,
+    effectiveHybrid,
+  } = require("../../../utils/sparse/status");
+
+  test("null table", async () => {
+    expect(await sparseCounts(null)).toEqual({
+      status: "missing",
+      total: 0,
+      withSparse: 0,
+    });
+  });
+
+  test("partial/ready counts agree with sparseStatus", async () => {
+    const p = await db.createTable(
+      "cnt_p",
+      buildTypedTable([row("1", true), row("2", false), row("3", false)])
+    );
+    expect(await sparseCounts(p)).toEqual({
+      status: "partial",
+      total: 3,
+      withSparse: 1,
+    });
+    const r = await db.createTable("cnt_r", buildTypedTable([row("1", true)]));
+    expect(await sparseCounts(r)).toEqual({
+      status: "ready",
+      total: 1,
+      withSparse: 1,
+    });
+    const d = await db.createTable("cnt_d", [
+      { id: "1", content_hash: "h", vector: vec() },
+    ]);
+    expect((await sparseCounts(d)).status).toBe(await sparseStatus(d));
+  });
+
+  test("effectiveHybrid truth table", () => {
+    const on = { hybridCfg: { enabled: true }, sparseCfg: { enabled: true } };
+    const hOff = {
+      hybridCfg: { enabled: false },
+      sparseCfg: { enabled: true },
+    };
+    const sOff = {
+      hybridCfg: { enabled: true },
+      sparseCfg: { enabled: false },
+    };
+    expect(effectiveHybrid(false, on)).toBe(false);
+    expect(effectiveHybrid(null, on)).toBe(true);
+    expect(effectiveHybrid(undefined, hOff)).toBe(false);
+    expect(effectiveHybrid(true, hOff)).toBe(true);
+    expect(effectiveHybrid(true, sOff)).toBe(false);
+    expect(effectiveHybrid(null, sOff)).toBe(false);
+  });
+});

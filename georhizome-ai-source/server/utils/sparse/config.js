@@ -6,7 +6,10 @@ const path = require("path");
  * `app_config.json` -> `sparse`; these are documented fallbacks only:
  * enabled false, port 8004, max_input_chars 1024 (code points),
  * max_inputs_per_request 16, idle_unload_minutes 15, timeout_ms 5000 warm,
- * cold_timeout_ms 233000 (model load budget). Base URL is never loopback:
+ * cold_timeout_ms 233000 (model load budget). Rebuild (Phase 13) fallbacks:
+ * rebuild_page_size 128 rows per page, rebuild_max_inputs_per_request 4,
+ * rebuild_timeout_ms 30000 (6x warm; ~1 s per batch of 2 at max_length 1024,
+ * so 16 inputs would abort under the 5000 ms warm timeout). Base URL is never loopback:
  * env SPARSE_BASE_PATH, else host.docker.internal:<port>.
  */
 const DEFAULTS = Object.freeze({
@@ -17,6 +20,9 @@ const DEFAULTS = Object.freeze({
   idle_unload_minutes: 15,
   timeout_ms: 5000,
   cold_timeout_ms: 233000,
+  rebuild_page_size: 128,
+  rebuild_max_inputs_per_request: 4,
+  rebuild_timeout_ms: 30000,
 });
 
 const CONFIG_PATHS = [
@@ -58,6 +64,18 @@ function loadSparseConfig() {
     ),
     timeout_ms: num(s.timeout_ms, DEFAULTS.timeout_ms),
     cold_timeout_ms: num(s.cold_timeout_ms, DEFAULTS.cold_timeout_ms),
+    rebuild_page_size: Math.max(
+      1,
+      num(s.rebuild_page_size, DEFAULTS.rebuild_page_size)
+    ),
+    rebuild_max_inputs_per_request: Math.max(
+      1,
+      num(
+        s.rebuild_max_inputs_per_request,
+        DEFAULTS.rebuild_max_inputs_per_request
+      )
+    ),
+    rebuild_timeout_ms: num(s.rebuild_timeout_ms, DEFAULTS.rebuild_timeout_ms),
   };
 }
 

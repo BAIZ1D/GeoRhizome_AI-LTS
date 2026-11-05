@@ -17,6 +17,11 @@ const {
 const { DocumentVectors } = require("../models/vectors");
 const { WorkspaceChats } = require("../models/workspaceChats");
 const { getVectorDbClass } = require("../utils/helpers");
+const sparseRebuild = require("../utils/sparse/rebuild");
+const { effectiveHybrid } = require("../utils/sparse/status");
+const { loadHybridConfig } = require("../utils/hybrid/config");
+const { loadSparseConfig } = require("../utils/sparse/config");
+const { KnowledgeSyncError } = require("../utils/knowledgeSync/errors");
 const { handleFileUpload, handlePfpUpload } = require("../utils/files/multer");
 const { validatedRequest } = require("../utils/middleware/validatedRequest");
 const { Telemetry } = require("../models/telemetry");
@@ -419,6 +424,80 @@ function workspaceEndpoints(app) {
     }
   );
 
+  async function sparseInfo(workspace, VectorDb, { detail }) {
+    const counts =
+      typeof VectorDb.sparseCounts === "function"
+        ? await VectorDb.sparseCounts(workspace.slug)
+        : { status: "missing", total: 0, withSparse: 0 };
+    const job = sparseRebuild.getJob(workspace.slug, { uri: VectorDb.uri });
+    return {
+      sparseStatus: counts.status,
+      total: counts.total,
+      withSparse: counts.withSparse,
+      effectiveHybrid: effectiveHybrid(workspace.hybridSearch, {
+        hybridCfg: loadHybridConfig(),
+        sparseCfg: loadSparseConfig(),
+      }),
+      job: safeJob(job, { detail }),
+    };
+  }
+
+  function safeJob(job, { detail = false, brief = false } = {}) {
+    if (!job) return { state: "idle" };
+    if (brief)
+      return { state: job.state, current: job.current, total: job.total };
+    const out = {
+      id: job.id,
+      state: job.state,
+      stage: job.stage,
+      current: job.current,
+      total: job.total,
+      errorCode: job.errorCode ?? null,
+      oversized: job.oversized ?? 0,
+    };
+    if (detail && job.detail?.locations) {
+      out.detail = { locations: job.detail.locations };
+    }
+    return out;
+  }
+
+  app.get(
+    "/workspaces/sparse-status",
+    [validatedRequest, flexUserRoleValid([ROLES.all])],
+    async (request, response) => {
+      try {
+        const user = await userFromSession(request, response);
+        const workspaces = multiUserMode(response)
+          ? await Workspace.whereWithUser(user)
+          : await Workspace.where();
+        const VectorDb = getVectorDbClass();
+        const statuses = {};
+        for (const ws of workspaces) {
+          try {
+            const info = await sparseInfo(ws, VectorDb, { detail: false });
+            statuses[ws.slug] = {
+              ...info,
+              job: safeJob(info.job, { brief: true }),
+            };
+          } catch (e) {
+            console.error("sparse-status batch item failed:", e.message);
+            statuses[ws.slug] = {
+              sparseStatus: "missing",
+              total: 0,
+              withSparse: 0,
+              effectiveHybrid: false,
+              job: { state: "idle" },
+            };
+          }
+        }
+        response.status(200).json({ statuses });
+      } catch (e) {
+        console.error("sparse-status batch failed:", e.message);
+        response.sendStatus(500).end();
+      }
+    }
+  );
+
   app.get(
     "/workspace/:slug/sparse-status",
     [validatedRequest, flexUserRoleValid([ROLES.all])],
@@ -432,13 +511,68 @@ function workspaceEndpoints(app) {
         if (!workspace) return response.sendStatus(400);
 
         const VectorDb = getVectorDbClass();
-        const sparseStatus =
-          typeof VectorDb.sparseStatus === "function"
-            ? await VectorDb.sparseStatus(workspace.slug)
-            : "missing";
-        response.status(200).json({ sparseStatus });
+        const detail =
+          !multiUserMode(response) || ["admin", "manager"].includes(user?.role);
+        response
+          .status(200)
+          .json(await sparseInfo(workspace, VectorDb, { detail }));
       } catch (e) {
         console.error("sparse-status failed:", e.message);
+        response.sendStatus(500).end();
+      }
+    }
+  );
+
+  app.post(
+    "/workspace/:slug/sparse-rebuild",
+    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    async (request, response) => {
+      try {
+        const { slug } = request.params;
+        const user = await userFromSession(request, response);
+        const workspace = multiUserMode(response)
+          ? await Workspace.getWithUser(user, { slug })
+          : await Workspace.get({ slug });
+        if (!workspace) return response.sendStatus(400);
+
+        const VectorDb = getVectorDbClass();
+        if (!VectorDb?.uri || typeof VectorDb.sparseCounts !== "function") {
+          return response.status(400).json({ error: "UNSUPPORTED_VECTOR_DB" });
+        }
+        const job = sparseRebuild.startRebuild(workspace.slug, {
+          uri: VectorDb.uri,
+        });
+        response.status(200).json({ job: safeJob(job, { detail: true }) });
+      } catch (e) {
+        if (e instanceof KnowledgeSyncError && e.code === "KS_E_BUSY") {
+          return response.status(409).json({ error: "KS_E_BUSY" });
+        }
+        console.error("sparse-rebuild failed:", e.message);
+        response.sendStatus(500).end();
+      }
+    }
+  );
+
+  app.get(
+    "/workspace/:slug/sparse-rebuild",
+    [validatedRequest, flexUserRoleValid([ROLES.all])],
+    async (request, response) => {
+      try {
+        const { slug } = request.params;
+        const user = await userFromSession(request, response);
+        const workspace = multiUserMode(response)
+          ? await Workspace.getWithUser(user, { slug })
+          : await Workspace.get({ slug });
+        if (!workspace) return response.sendStatus(400);
+        const VectorDb = getVectorDbClass();
+        const detail =
+          !multiUserMode(response) || ["admin", "manager"].includes(user?.role);
+        const job = sparseRebuild.getJob(workspace.slug, {
+          uri: VectorDb?.uri,
+        });
+        response.status(200).json({ job: safeJob(job, { detail }) });
+      } catch (e) {
+        console.error("sparse-rebuild status failed:", e.message);
         response.sendStatus(500).end();
       }
     }

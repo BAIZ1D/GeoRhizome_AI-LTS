@@ -22,7 +22,10 @@ const {
   stagingTableName,
   stagingMarkerPath,
 } = require("../../sparse/schema");
-const { sparseStatus: sparseStatusOf } = require("../../sparse/status");
+const {
+  sparseStatus: sparseStatusOf,
+  sparseCounts: sparseCountsOf,
+} = require("../../sparse/status");
 const { loadHybridConfig } = require("../../hybrid/config");
 const { encodeQuery } = require("../../hybrid/queryEncoder");
 const { scoreTable } = require("../../hybrid/sparseScan");
@@ -624,6 +627,15 @@ class LanceDb extends VectorDatabase {
     const { client } = await this.connect();
     if (!(await this.namespaceExists(client, namespace))) return "missing";
     return sparseStatusOf(await client.openTable(namespace));
+  }
+
+  /** @returns {Promise<{status:string,total:number,withSparse:number}>} */
+  async sparseCounts(namespace) {
+    const { client } = await this.connect();
+    if (!(await this.namespaceExists(client, namespace))) {
+      return { status: "missing", total: 0, withSparse: 0 };
+    }
+    return sparseCountsOf(await client.openTable(namespace));
   }
 
   async deleteDocumentFromNamespace(namespace, docId) {

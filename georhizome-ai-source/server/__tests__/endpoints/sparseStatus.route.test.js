@@ -1,6 +1,18 @@
 /* eslint-env jest */
 let mockMulti = false;
-const mockProvider = { sparseStatus: jest.fn() };
+let mockHybridEnabled = true;
+let mockSparseEnabled = true;
+const mockProvider = { sparseStatus: jest.fn(), sparseCounts: jest.fn() };
+jest.mock("../../utils/hybrid/config", () => ({
+  loadHybridConfig: () => ({ enabled: mockHybridEnabled }),
+}));
+jest.mock("../../utils/sparse/config", () => ({
+  loadSparseConfig: () => ({ enabled: mockSparseEnabled }),
+}));
+jest.mock("../../utils/sparse/rebuild", () => ({
+  getJob: jest.fn(() => ({ state: "idle" })),
+  startRebuild: jest.fn(),
+}));
 let mockProviderObj = mockProvider;
 
 jest.mock("../../utils/http", () => ({
@@ -13,6 +25,8 @@ jest.mock("../../models/workspace", () => ({
   Workspace: {
     get: jest.fn(),
     getWithUser: jest.fn(),
+    where: jest.fn(),
+    whereWithUser: jest.fn(),
   },
 }));
 jest.mock("../../utils/helpers", () => ({
@@ -82,6 +96,8 @@ const call = async (slug) => {
 
 beforeEach(() => {
   mockMulti = false;
+  mockHybridEnabled = true;
+  mockSparseEnabled = true;
   mockProviderObj = mockProvider;
   jest.clearAllMocks();
   jest.spyOn(console, "error").mockImplementation(() => {});
@@ -97,11 +113,21 @@ describe("GET /workspace/:slug/sparse-status", () => {
 
   test("200 with status in single-user mode", async () => {
     Workspace.get.mockResolvedValue({ slug: "w1" });
-    mockProvider.sparseStatus.mockResolvedValue("partial");
+    mockProvider.sparseCounts.mockResolvedValue({
+      status: "partial",
+      total: 10,
+      withSparse: 4,
+    });
     const { res } = await call("w1");
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ sparseStatus: "partial" });
-    expect(mockProvider.sparseStatus).toHaveBeenCalledWith("w1");
+    expect(res.body).toMatchObject({
+      sparseStatus: "partial",
+      total: 10,
+      withSparse: 4,
+      effectiveHybrid: true,
+      job: { state: "idle" },
+    });
+    expect(mockProvider.sparseCounts).toHaveBeenCalledWith("w1");
   });
 
   test("multi-user: invisible workspace -> 400, provider never queried", async () => {
@@ -110,15 +136,19 @@ describe("GET /workspace/:slug/sparse-status", () => {
     const { res } = await call("secret");
     expect(res.statusCode).toBe(400);
     expect(res.body).toBeUndefined();
-    expect(mockProvider.sparseStatus).not.toHaveBeenCalled();
+    expect(mockProvider.sparseCounts).not.toHaveBeenCalled();
   });
 
   test("multi-user: visible workspace uses getWithUser", async () => {
     mockMulti = true;
     Workspace.getWithUser.mockResolvedValue({ slug: "w1" });
-    mockProvider.sparseStatus.mockResolvedValue("ready");
+    mockProvider.sparseCounts.mockResolvedValue({
+      status: "ready",
+      total: 2,
+      withSparse: 2,
+    });
     const { res } = await call("w1");
-    expect(res.body).toEqual({ sparseStatus: "ready" });
+    expect(res.body).toMatchObject({ sparseStatus: "ready" });
     expect(Workspace.get).not.toHaveBeenCalled();
   });
 
@@ -132,14 +162,84 @@ describe("GET /workspace/:slug/sparse-status", () => {
     Workspace.get.mockResolvedValue({ slug: "w1" });
     const { res } = await call("w1");
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ sparseStatus: "missing" });
+    expect(res.body).toMatchObject({
+      sparseStatus: "missing",
+      total: 0,
+      withSparse: 0,
+    });
   });
 
   test("thrown error -> 500 with no body", async () => {
     Workspace.get.mockResolvedValue({ slug: "w1" });
-    mockProvider.sparseStatus.mockRejectedValue(new Error("boom /secret/path"));
+    mockProvider.sparseCounts.mockRejectedValue(new Error("boom /secret/path"));
     const { res } = await call("w1");
     expect(res.statusCode).toBe(500);
     expect(res.body).toBeUndefined();
+  });
+});
+
+describe("effectiveHybrid", () => {
+  const eff = async (ws) => {
+    Workspace.get.mockResolvedValue({ slug: "w1", ...ws });
+    mockProvider.sparseCounts.mockResolvedValue({
+      status: "ready",
+      total: 1,
+      withSparse: 1,
+    });
+    return (await call("w1")).res.body.effectiveHybrid;
+  };
+  test("workspace hybridSearch false -> false", async () => {
+    expect(await eff({ hybridSearch: false })).toBe(false);
+  });
+  test("null + global hybrid off -> false", async () => {
+    mockHybridEnabled = false;
+    expect(await eff({ hybridSearch: null })).toBe(false);
+  });
+  test("sparse disabled -> false", async () => {
+    mockSparseEnabled = false;
+    expect(await eff({ hybridSearch: true })).toBe(false);
+  });
+  test("workspace true + sparse on -> true", async () => {
+    mockHybridEnabled = false;
+    expect(await eff({ hybridSearch: true })).toBe(true);
+  });
+});
+
+describe("GET /workspaces/sparse-status", () => {
+  const callBatch = async () => {
+    const [, handler] = routes["get /workspaces/sparse-status"];
+    const res = mkRes();
+    await handler({}, res);
+    return res;
+  };
+  test("chain length 2", () => {
+    expect(routes["get /workspaces/sparse-status"][0]).toHaveLength(2);
+  });
+  test("multi-user: only whereWithUser workspaces", async () => {
+    mockMulti = true;
+    Workspace.whereWithUser.mockResolvedValue([{ slug: "mine" }]);
+    mockProvider.sparseCounts.mockResolvedValue({
+      status: "ready",
+      total: 1,
+      withSparse: 1,
+    });
+    const res = await callBatch();
+    expect(Object.keys(res.body.statuses)).toEqual(["mine"]);
+    expect(Workspace.where).not.toHaveBeenCalled();
+    expect(res.body.statuses.mine.job).toEqual({
+      state: "idle",
+      current: undefined,
+      total: undefined,
+    });
+  });
+  test("one failing workspace does not fail the batch", async () => {
+    Workspace.where.mockResolvedValue([{ slug: "a" }, { slug: "b" }]);
+    mockProvider.sparseCounts
+      .mockRejectedValueOnce(new Error("x"))
+      .mockResolvedValueOnce({ status: "ready", total: 3, withSparse: 3 });
+    const res = await callBatch();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.statuses.a.sparseStatus).toBe("missing");
+    expect(res.body.statuses.b).toMatchObject({ sparseStatus: "ready", total: 3 });
   });
 });

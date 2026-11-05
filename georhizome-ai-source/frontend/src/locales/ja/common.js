@@ -1932,11 +1932,22 @@ const TRANSLATIONS = {
       previewLocalOnly: "削除されるローカル専用ドキュメント: {{count}} 件",
       previewBlocking: "取り込みはブロックされています",
       confirmButton: "取り込みを実行",
-      confirming: "取り込み中...",
+      confirming: "取り込み中…",
       discardButton: "破棄",
       importDone: "取り込みが完了しました。",
       adminOnlyExport: "書き出しは管理者のみ実行できます。",
       invalidName: "フォルダを含めず、ファイル名のみを入力してください。",
+      passphraseLabel: "チームパスフレーズ",
+      passphrasePlaceholder: "管理者から受け取ったパスフレーズ",
+      passphraseHintSaved:
+        "保存済みのパスフレーズを使用します。別のパスフレーズで取り込む場合のみ入力してください。",
+      passphraseHintNone:
+        "管理者から受け取ったチームパスフレーズを入力してください。",
+      passphraseNote:
+        "入力したパスフレーズは保存されず、この画面を閉じると消去されます。",
+      unsyncedLabel: "同名の未同期ローカルデータを置き換えることを確認しました",
+      unsyncedWarning:
+        "この名前のワークスペースは同期されていません。取り込むと、そのローカルのドキュメントが置き換えられます。内容を確認してからチェックしてください。",
     },
     syncDialog: {
       title: "{{name}} を同期",

@@ -1914,12 +1914,23 @@ const TRANSLATIONS = {
       previewIncompatible: "Incompatible",
       previewLocalOnly: "Local-only documents to be removed: {{count}}",
       previewBlocking: "Import is blocked",
-      confirmButton: "Confirm import",
-      confirming: "Importing...",
+      confirmButton: "Import archive",
+      confirming: "Importing…",
       discardButton: "Discard",
-      importDone: "Import completed.",
+      importDone: "Import complete.",
       adminOnlyExport: "Only administrators can export.",
       invalidName: "Enter the archive file name only (no folders).",
+      passphraseLabel: "Team passphrase",
+      passphrasePlaceholder: "Passphrase from your admin",
+      passphraseHintSaved:
+        "The saved passphrase will be used. Enter one only to import with a different passphrase.",
+      passphraseHintNone: "Enter the team passphrase from your admin.",
+      passphraseNote:
+        "The passphrase is not saved and is cleared when you leave this screen.",
+      unsyncedLabel:
+        "I confirm this replaces the unsynced local data with the same name",
+      unsyncedWarning:
+        "This workspace name has not been synced. Importing replaces its local documents. Review the details before checking this box.",
     },
     syncDialog: {
       title: "Sync {{name}}",

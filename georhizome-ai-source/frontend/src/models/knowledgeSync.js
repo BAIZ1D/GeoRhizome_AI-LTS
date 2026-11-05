@@ -53,8 +53,12 @@ const KnowledgeSync = {
       archive,
       ...(passphrase ? { passphrase } : {}),
     }),
-  importConfirm: (previewId, allowUnsynced = false) =>
-    call("import/confirm", "POST", { previewId, allowUnsynced }),
+  importConfirm: (previewId, { allowUnsynced = false, passphrase } = {}) =>
+    call("import/confirm", "POST", {
+      previewId,
+      allowUnsynced,
+      ...(passphrase ? { passphrase } : {}),
+    }),
   importDiscard: (previewId) => call("import/discard", "POST", { previewId }),
 };
 

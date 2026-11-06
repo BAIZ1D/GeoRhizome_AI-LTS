@@ -1,6 +1,7 @@
 const path = require("path");
 const { EventLogs } = require("../models/eventLogs");
 const locks = require("./knowledgeSync/locks");
+const stageStore = require("./sparse/stageStore");
 
 /** @type {Map<string, { worker: ChildProcess, jobId: string }>} */
 const runningWorkers = new Map();
@@ -17,6 +18,17 @@ const eventHistory = new Map();
  */
 function emitProgress(slug, event) {
   if (typeof event === "object" && event !== null) {
+    try {
+      if (event.type === "chunk_progress" && event.filename) {
+        stageStore.setStage(event.workspaceSlug || slug, event.filename, {
+          stage: "dense",
+          current: event.chunksProcessed ?? 0,
+          total: event.totalChunks ?? 0,
+        });
+      }
+    } catch {
+      // stage feed must never break progress delivery
+    }
     if (!eventHistory.has(slug)) eventHistory.set(slug, []);
     eventHistory.get(slug).push(event);
 

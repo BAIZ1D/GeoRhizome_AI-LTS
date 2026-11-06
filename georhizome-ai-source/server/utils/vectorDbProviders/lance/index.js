@@ -12,6 +12,8 @@ const locks = require("../../knowledgeSync/locks");
 const marker = require("../../knowledgeSync/marker");
 const { KnowledgeSyncError } = require("../../knowledgeSync/errors");
 const { encodeSparse } = require("../../sparse/client");
+const stageStore = require("../../sparse/stageStore");
+const { isSparseError } = require("../../sparse/errors");
 const { loadSparseConfig } = require("../../sparse/config");
 const {
   hasSparseColumns,
@@ -682,6 +684,8 @@ class LanceDb extends VectorDatabase {
     skipCache = true
   ) {
     const { DocumentVectors } = require("../../../models/vectors");
+    // Snapshot BEFORE any await: global is shared by concurrent embeds.
+    const progressCtx = global.__embeddingProgress;
     try {
       const { pageContent: rawPageContent, docId, ...metadata } = documentData;
       if (!rawPageContent || rawPageContent.length == 0) return false;
@@ -869,7 +873,20 @@ class LanceDb extends VectorDatabase {
         // IDX-02/D2/D3: encode ALL bodies BEFORE any table write, always,
         // regardless of hybrid or sparse.enabled. SparseError propagates to
         // the catch below as {vectorized:false, error: ja+en}.
-        const sparseVectors = await encodeSparse(keptBodies);
+        const sparseVectors = await encodeSparse(keptBodies, {
+          onProgress: (done, total) => {
+            if (!progressCtx?.workspaceSlug || !progressCtx?.filename) return;
+            stageStore.setStage(
+              progressCtx.workspaceSlug,
+              progressCtx.filename,
+              {
+                stage: "sparse",
+                current: done,
+                total,
+              }
+            );
+          },
+        });
         const submissions = vectors.map((v, i) => ({
           ...v.metadata,
           id: v.id,
@@ -906,7 +923,11 @@ class LanceDb extends VectorDatabase {
       return { vectorized: true, error: null };
     } catch (e) {
       this.logger("addDocumentToNamespace", e.message);
-      return { vectorized: false, error: e.message };
+      return {
+        vectorized: false,
+        error: e.message,
+        errorCode: isSparseError(e) ? e.code : "UPLOAD_E_EMBED",
+      };
     }
   }
 

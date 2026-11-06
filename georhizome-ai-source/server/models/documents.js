@@ -97,6 +97,7 @@ const Document = {
     const embedded = [];
     const failedToEmbed = [];
     const errors = new Set();
+    const errorCodes = new Set();
 
     emitProgress(workspace.slug, {
       type: "batch_starting",
@@ -145,11 +146,12 @@ const Document = {
         userId,
       };
 
-      const { vectorized, error } = await VectorDb.addDocumentToNamespace(
-        workspace.slug,
-        { ...data, docId },
-        path
-      );
+      const { vectorized, error, errorCode } =
+        await VectorDb.addDocumentToNamespace(
+          workspace.slug,
+          { ...data, docId },
+          path
+        );
 
       if (!vectorized) {
         console.error(
@@ -158,6 +160,7 @@ const Document = {
         );
         failedToEmbed.push(metadata?.title || newDoc.filename);
         errors.add(error);
+        if (errorCode) errorCodes.add(errorCode);
         emitProgress(workspace.slug, {
           type: "doc_failed",
           ...docProgress,
@@ -209,7 +212,12 @@ const Document = {
       },
       userId
     );
-    return { failedToEmbed, errors: Array.from(errors), embedded };
+    return {
+      failedToEmbed,
+      errors: Array.from(errors),
+      errorCodes: Array.from(errorCodes),
+      embedded,
+    };
   },
 
   removeDocuments: async function (workspace, removals = [], userId = null) {

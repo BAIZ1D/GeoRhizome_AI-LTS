@@ -46,6 +46,11 @@ jest.mock("../../../models/systemSettings", () => ({
   },
 }));
 
+let mockLocal = { modelId: "m", revision: "r1" };
+jest.mock("../../../utils/knowledgeSync/sparseBuild", () => ({
+  effectiveSparseBuild: () => mockLocal,
+}));
+
 const lancedb = require("@lancedb/lancedb");
 const { exportWorkspace } = require("../../../utils/knowledgeSync/exporter");
 const preview = require("../../../utils/knowledgeSync/preview");
@@ -62,6 +67,7 @@ const {
   packDirectory,
 } = require("../../../utils/knowledgeSync/archive");
 const paths = require("../../../utils/knowledgeSync/paths");
+const { makeArchiveKit } = require("../../__testhelpers__/sparseArchive");
 
 const PW = "correct horse battery";
 const base = getKnowledgeSyncConfig();
@@ -78,6 +84,7 @@ let exported;
 const OLD_ENV = { ...process.env };
 
 beforeEach(async () => {
+  mockLocal = { modelId: "m", revision: "r1" };
   mockWs = async ({ slug }) =>
     slug === "ws1" ? { id: 1, name: "WS One", slug: "ws1" } : null;
   mockStore.clear();
@@ -177,4 +184,109 @@ test("previewFromManifest reports incompatible embedder as blocking", async () =
   expect(fromManifest.compatibility.ok).toBe(false);
   expect(fromManifest.blocking).toContain("KS_E_EMBEDDER_MISMATCH");
   expect(strip(fromManifest)).toEqual(strip(full));
+});
+
+describe("sparse advisory (separate from blocking)", () => {
+  const sp = (over = {}) => ({
+    buildState: "ready",
+    modelId: "m",
+    revision: "r1",
+    vocabSize: 1000,
+    rowsWithSparse: 2,
+    digest: "a".repeat(64),
+    ...over,
+  });
+  const v2 = (over) => ({
+    ...exported.manifest,
+    formatVersion: 2,
+    sparse: sp(over),
+  });
+  const remote = async (manifest) => {
+    setLocal([D("d1", "custom-documents/doc1.json")]);
+    return preview.previewFromManifest({
+      manifest,
+      docs: exported.docs,
+      indexTotalSize: 1,
+    });
+  };
+  const unknown = {
+    buildState: "unknown",
+    modelId: null,
+    revision: null,
+    vocabSize: null,
+  };
+
+  test.each([
+    ["v1", () => ({ ...exported.manifest, formatVersion: 1 }), "v1_archive"],
+    ["mixed", () => v2({ buildState: "mixed" }), "mixed"],
+    ["unknown", () => v2(unknown), "unknown"],
+    ["mismatch", () => v2({ modelId: "other" }), "build_mismatch"],
+    ["partial", () => v2({ rowsWithSparse: 1 }), "partial"],
+    ["ready", () => v2({}), null],
+  ])("%s", async (_n, make, reason) => {
+    const m = make();
+    if (m.formatVersion === 1) delete m.sparse;
+    const r = await remote(m);
+    expect(r.sparse).toEqual({
+      state: reason ? "needs_rebuild" : "ready",
+      reason,
+      rowCount: exported.manifest.rowCount,
+      rowsWithSparse: m.formatVersion === 2 ? m.sparse.rowsWithSparse : 0,
+    });
+    expect(r.sparse).not.toHaveProperty("build");
+    const baseline = await remote({ ...exported.manifest });
+    expect(r.blocking).toEqual(baseline.blocking);
+    expect(r.compatibility).toEqual(baseline.compatibility);
+    expect(r.blocking.some((c) => /SPARSE/.test(c))).toBe(false);
+  });
+});
+
+test("B2: re-sealed tampered sparse archive -> blocking preview, no throw", async () => {
+  const kit = makeArchiveKit({ config, PW });
+  const name = await kit.tamper(await kit.buildArchive("t.grks"));
+  setLocal([]);
+  const r = await preview.previewImport({
+    archiveName: name,
+    passphrase: PW,
+    userId: 7,
+    config,
+  });
+  expect(r.blocking).toEqual(["KS_E_SPARSE_INTEGRITY"]);
+  expect(r.previewId).toBeNull();
+  expect(r.sparse).toBeNull();
+  expect(r.compatibility === null).toBe(true);
+  const stg = paths.stagingRoot({ config });
+  expect(
+    fs.existsSync(stg) ? fs.readdirSync(stg).filter((n) => n !== "exports") : []
+  ).toEqual([]);
+});
+
+test("local preview exposes public sparse; internal build persisted in preview.json", async () => {
+  const kit = makeArchiveKit({ config, PW });
+  const name = await kit.buildArchive("ok.grks");
+  setLocal([]);
+  const r = await preview.previewImport({
+    archiveName: name,
+    passphrase: PW,
+    userId: 7,
+    config,
+  });
+  expect(r.sparse).toEqual({
+    state: "ready",
+    reason: null,
+    rowCount: 25,
+    rowsWithSparse: 25,
+  });
+  expect(r.blocking.some((c) => /SPARSE/.test(c))).toBe(false);
+  const meta = JSON.parse(
+    fs.readFileSync(
+      path.join(paths.stagingRoot({ config }), r.previewId, "preview.json"),
+      "utf-8"
+    )
+  );
+  expect(meta.sparse.build).toMatchObject({ modelId: "m", state: "ready" });
+  await require("../../../utils/knowledgeSync/stage").discardStaged(
+    r.previewId,
+    { config }
+  );
 });

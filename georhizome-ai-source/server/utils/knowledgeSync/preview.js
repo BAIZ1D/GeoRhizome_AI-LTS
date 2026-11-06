@@ -1,10 +1,13 @@
 const fs = require("fs");
 const path = require("path");
+const { KnowledgeSyncError } = require("./errors");
 const { getKnowledgeSyncConfig } = require("./config");
 const { stageArchive, discardStaged } = require("./stage");
 const { checkCompatibility } = require("./compat");
 const { effectiveEmbedder } = require("./embedder");
 const marker = require("./marker");
+const { effectiveSparseBuild } = require("./sparseBuild");
+const { classifySparse, publicSparse } = require("./sparseClassify");
 
 const prisma = () => require("../prisma");
 const WorkspaceModel = () => require("../../models/workspace").Workspace;
@@ -100,12 +103,30 @@ async function previewFromManifest({ manifest, docs, indexTotalSize } = {}) {
     },
     localOnlyDocs,
     blocking,
+    // Provisional: integrity is only enforceable on the downloaded archive.
+    sparse: publicSparse(classifySparse(manifest, effectiveSparseBuild())),
   };
 }
 
 async function previewImport({ archiveName, passphrase, userId, config } = {}) {
   const cfg = config || getKnowledgeSyncConfig();
-  const staged = await stageArchive({ archiveName, passphrase, config: cfg });
+  let staged;
+  try {
+    staged = await stageArchive({ archiveName, passphrase, config: cfg });
+  } catch (e) {
+    // D-08/B2: tampered sparse data is a blocking preview, not a throw.
+    // stageArchive already removed its staging dir.
+    if (e instanceof KnowledgeSyncError && e.code === "KS_E_SPARSE_INTEGRITY")
+      return {
+        previewId: null,
+        versionId: null,
+        archiveBytes: null,
+        compatibility: null,
+        sparse: null,
+        blocking: ["KS_E_SPARSE_INTEGRITY"],
+      };
+    throw e;
+  }
   try {
     await fs.promises.writeFile(
       path.join(staged.dir, "preview.json"),
@@ -113,6 +134,7 @@ async function previewImport({ archiveName, passphrase, userId, config } = {}) {
         ownerUserId: userId ?? null,
         archiveName,
         createdAt: new Date().toISOString(),
+        sparse: staged.sparse,
       })
     );
     const { manifest, rows } = staged;
@@ -139,6 +161,7 @@ async function previewImport({ archiveName, passphrase, userId, config } = {}) {
       },
       localOnlyDocs,
       blocking,
+      sparse: publicSparse(staged.sparse),
     };
   } catch (e) {
     await discardStaged(staged.jobId, { config: cfg }).catch(() => {});

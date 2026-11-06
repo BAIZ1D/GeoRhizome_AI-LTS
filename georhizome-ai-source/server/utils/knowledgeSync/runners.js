@@ -11,7 +11,7 @@ const {
   INDEX_ASSET_NAME,
   PREVIEW_ASSET_NAME,
 } = require("./publicIndex");
-const { releaseTag } = require("./manifest");
+const { releaseTag, validateManifest } = require("./manifest");
 const { reassemble, cryptoSemaphore } = require("./transport");
 const { decryptBuffer } = require("./crypto");
 const releases = require("./releases");
@@ -82,6 +82,7 @@ async function previewPhase({ entry, version, passphrase, ctx, cfg, deps }) {
   const payload = validatePreviewPayload(
     parseJson(plain, "KS_E_MANIFEST", "preview")
   );
+  validateManifest(payload.manifest);
   if (payload.manifest.versionId !== index.versionId)
     throw err("KS_E_MANIFEST", "preview");
   const result = await dep(
@@ -177,6 +178,12 @@ async function syncRunner({
       )({ archiveName, passphrase, userId, config: cfg })
     );
     previewId = full.previewId;
+    // A blocking verify-phase preview (e.g. KS_E_SPARSE_INTEGRITY, null
+    // previewId) must never reach import.
+    const verifyBlockers = (full.blocking || []).filter(
+      (c) => !(c === "KS_E_TARGET_UNSYNCED" && accessCtx.allowUnsynced)
+    );
+    if (verifyBlockers.length) throw err(verifyBlockers[0], "verify");
     if (
       full.versionId !== pv.result.versionId ||
       JSON.stringify(full.compatibility) !==

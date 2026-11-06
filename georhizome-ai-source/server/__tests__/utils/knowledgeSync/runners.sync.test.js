@@ -10,18 +10,25 @@ const { encryptBuffer } = require("../../../utils/knowledgeSync/crypto");
 const {
   buildPublicIndex,
 } = require("../../../utils/knowledgeSync/publicIndex");
-const {
-  MANIFEST_FORMAT_VERSION,
-} = require("../../../utils/knowledgeSync/manifest");
+const { buildManifest } = require("../../../utils/knowledgeSync/manifest");
 const paths = require("../../../utils/knowledgeSync/paths");
 
-const manifest = {
-  formatVersion: MANIFEST_FORMAT_VERSION,
+const manifest = buildManifest({
+  workspace: { name: "WS One", slug: "ws1", randomId: "aaaaaaa1" },
   versionId: 3,
-  embedder: { modelId: "m", dimension: 4 },
-  createdAt: "2026-01-01T00:00:00.000Z",
+  embedder: {
+    modelId: "m",
+    dimension: 4,
+    normalization: true,
+    prefixes: { query: "", document: "" },
+  },
+  chunking: { chunkSize: 1000, overlap: 20 },
+  rowCount: 1,
+  vectorIdHash: "0".repeat(64),
   files: [{ path: "a", size: 11, sha256: "0".repeat(64) }],
-};
+  versions: { lancedb: "0", app: "0" },
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
 const docs = [{ docId: "d1", filename: "f.json", docpath: "f.json" }];
 const COMPAT = { ok: true, reasons: [] };
 
@@ -247,4 +254,52 @@ test("publishRunner delegates to releases.publishWorkspace", async () => {
   });
   expect(spy).toHaveBeenCalledWith({ slug: "ws1" });
   spy.mockRestore();
+});
+
+test("payload manifest is validated (unknown key / formatVersion 3)", async () => {
+  for (const bad of [
+    { ...manifest, extra: 1 },
+    { ...manifest, formatVersion: 3 },
+  ]) {
+    await setup();
+    assets["preview.bin"] = await encryptBuffer(
+      Buffer.from(JSON.stringify({ manifest: bad, docs })),
+      PASS,
+      { kind: "catalog", config: h.cfg }
+    );
+    await expect(run()).rejects.toMatchObject({ code: "KS_E_MANIFEST" });
+    expect(d.previewFromManifest).not.toHaveBeenCalled();
+    expect(d.downloadPart).not.toHaveBeenCalled();
+  }
+});
+
+test("sparse state never blocks: needs_rebuild preview proceeds", async () => {
+  previewResult = {
+    ...previewResult,
+    sparse: { state: "needs_rebuild", reason: "v1_archive" },
+  };
+  d.previewImport = jest.fn(async () => ({
+    previewId: "pid-1",
+    versionId: 3,
+    compatibility: COMPAT,
+    blocking: [],
+    sparse: { state: "needs_rebuild", reason: "build_mismatch" },
+  }));
+  expect(await run()).toEqual({ ok: true });
+  expect(d.confirmImport).toHaveBeenCalled();
+});
+
+test("verify-phase KS_E_SPARSE_INTEGRITY throws before import", async () => {
+  d.previewImport = jest.fn(async () => ({
+    previewId: null,
+    versionId: null,
+    compatibility: null,
+    sparse: null,
+    blocking: ["KS_E_SPARSE_INTEGRITY"],
+  }));
+  await expect(run()).rejects.toMatchObject({
+    code: "KS_E_SPARSE_INTEGRITY",
+  });
+  expect(d.confirmImport).not.toHaveBeenCalled();
+  expect(exportsLeft()).toEqual([]);
 });

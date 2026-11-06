@@ -25,6 +25,19 @@ const DEFAULTS = Object.freeze({
   rebuild_timeout_ms: 30000,
 });
 
+/**
+ * Document-indexing encode settings (rebuild and upload): the bulk cap and
+ * timeout. Live A3 (Phase 13): 16 inputs took 3 s warm but 23 s under swap,
+ * aborting uploads at the 5000 ms warm timeout.
+ */
+function bulkEncodeConfig(cfg = loadSparseConfig()) {
+  return {
+    ...cfg,
+    max_inputs_per_request: cfg.rebuild_max_inputs_per_request,
+    timeout_ms: cfg.rebuild_timeout_ms,
+  };
+}
+
 const CONFIG_PATHS = [
   "/config/app_config.json",
   path.resolve(__dirname, "../../../../config/app_config.json"),
@@ -102,6 +115,7 @@ module.exports = {
   readAppConfig,
   num,
   loadSparseConfig,
+  bulkEncodeConfig,
   resolveBaseUrl,
   resolveHealthUrl,
   resolveHubUrl,

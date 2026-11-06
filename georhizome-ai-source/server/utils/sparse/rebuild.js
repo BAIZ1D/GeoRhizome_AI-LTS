@@ -18,6 +18,7 @@ const { v4: uuidv4 } = require("uuid");
 const lancedb = require("@lancedb/lancedb");
 const locks = require("../knowledgeSync/locks");
 const { encodeSparse, loadSparseConfig } = require("./client");
+const { bulkEncodeConfig } = require("./config");
 const { SparseError } = require("./errors");
 const { buildTypedTable, ensureSparseColumns } = require("./schema");
 
@@ -151,11 +152,7 @@ async function runLoop(job, { uri, encode, cfg }) {
       return fail(job, "SPARSE_E_TOO_LARGE");
     }
 
-    const encCfg = {
-      ...cfg,
-      max_inputs_per_request: cfg.rebuild_max_inputs_per_request,
-      timeout_ms: cfg.rebuild_timeout_ms,
-    };
+    const encCfg = bulkEncodeConfig(cfg);
 
     for (;;) {
       await table.checkoutLatest();

@@ -14,7 +14,7 @@ const { KnowledgeSyncError } = require("../../knowledgeSync/errors");
 const { encodeSparse } = require("../../sparse/client");
 const stageStore = require("../../sparse/stageStore");
 const { isSparseError } = require("../../sparse/errors");
-const { loadSparseConfig } = require("../../sparse/config");
+const { loadSparseConfig, bulkEncodeConfig } = require("../../sparse/config");
 const {
   hasSparseColumns,
   buildTypedTable,
@@ -707,7 +707,8 @@ class LanceDb extends VectorDatabase {
         ) {
           const { client } = await this.connect();
           const sparseVectors = await encodeSparse(
-            cachedRecords.map((r) => r.body)
+            cachedRecords.map((r) => r.body),
+            { cfg: bulkEncodeConfig() }
           );
           const documentVectors = [];
           const submissions = [];
@@ -874,6 +875,7 @@ class LanceDb extends VectorDatabase {
         // regardless of hybrid or sparse.enabled. SparseError propagates to
         // the catch below as {vectorized:false, error: ja+en}.
         const sparseVectors = await encodeSparse(keptBodies, {
+          cfg: bulkEncodeConfig(),
           onProgress: (done, total) => {
             if (!progressCtx?.workspaceSlug || !progressCtx?.filename) return;
             stageStore.setStage(

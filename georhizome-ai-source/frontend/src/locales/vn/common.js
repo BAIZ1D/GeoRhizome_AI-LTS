@@ -1787,6 +1787,8 @@ const TRANSLATIONS = {
         "Archive contains an unsafe file path and was rejected. Nothing was changed.",
       KS_E_MANIFEST:
         "Archive format is incompatible with this version. Update GeoRhizome or re-publish.",
+      KS_E_SPARSE_INTEGRITY:
+        "The sparse index data failed its integrity check, so this archive cannot be imported. Use an archive that the sender exported again.",
       KS_E_UNKNOWN: "Knowledge Sync failed. Try again.",
       KS_E_BUSY: "Another operation is already running on this workspace.",
       KS_E_SYNCING: "This workspace is being synced. Try again shortly.",
@@ -1941,6 +1943,26 @@ const TRANSLATIONS = {
         "I confirm this replaces the unsynced local data with the same name",
       unsyncedWarning:
         "This workspace name has not been synced. Importing replaces its local documents. Review the details before checking this box.",
+    },
+    sparse: {
+      title: "Sparse index rebuild needed",
+      readyLine: "Sparse index: included ({{rowCount}} chunks)",
+      reason: {
+        v1_archive:
+          "This is a v1 archive with no sparse index, so search uses dense vectors only after import.",
+        build_mismatch:
+          "The sparse index in this archive was built with a different model than this machine uses, so search uses dense vectors only after import.",
+        mixed:
+          "The sparse index in this archive was built with more than one model build, so search uses dense vectors only after import.",
+        unknown:
+          "The model that built this archive's sparse index is not recorded, so search uses dense vectors only after import.",
+        partial:
+          "The sparse index covers only some chunks ({{rowsWithSparse}} / {{rowCount}}), so search uses dense vectors only after import.",
+      },
+      nonAdminHint: "Ask an admin to rebuild the sparse index.",
+      exportIncluded: "Exported with the sparse index ({{rowCount}} chunks).",
+      exportNeedsRebuild:
+        "Exported, but the sparse index will need a rebuild when imported.",
     },
     syncDialog: {
       title: "Sync {{name}}",

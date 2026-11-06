@@ -8,6 +8,7 @@ const KS_CODES = Object.freeze({
   KS_E_PARAMS: "Archive uses unsupported encryption parameters.",
   KS_E_UNSAFE_ENTRY: "Archive or input contains an unsafe entry.",
   KS_E_MANIFEST: "Archive manifest is invalid.",
+  KS_E_SPARSE_INTEGRITY: "Sparse index data failed its integrity check.",
   KS_E_PASSPHRASE_TOO_SHORT: "Passphrase is too short.",
   KS_E_PAT_INVALID: "GitHub token is invalid.",
   KS_E_FORBIDDEN: "Operation not permitted.",

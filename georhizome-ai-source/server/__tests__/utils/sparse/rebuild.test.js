@@ -3,6 +3,12 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const lancedb = require("@lancedb/lancedb");
+jest.mock("../../../utils/knowledgeSync/sparseBuild", () => ({
+  ...jest.requireActual("../../../utils/knowledgeSync/sparseBuild"),
+  readBuild: jest.fn(async () => global.__priorBuild || null),
+  writeBuild: jest.fn(async () => {}),
+}));
+const sparseBuild = require("../../../utils/knowledgeSync/sparseBuild");
 const fake = require("../../__testhelpers__/fakeSparseServer");
 const locks = require("../../../utils/knowledgeSync/locks");
 const {
@@ -43,6 +49,9 @@ beforeEach(async () => {
   db = await lancedb.connect(tmp);
   _resetForTests();
   locks._resetForTests();
+  global.__priorBuild = null;
+  sparseBuild.readBuild.mockClear();
+  sparseBuild.writeBuild.mockClear();
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -257,4 +266,71 @@ test("leftover marker -> interrupted; stripHeader exported", () => {
   expect(getJob("ws", { uri: tmp }).state).toBe("interrupted");
   expect(getJob("other", { uri: tmp }).state).toBe("idle");
   expect(stripHeader(HDR + "a")).toBe("a");
+});
+
+const mkMixed = async (slug) => {
+  await db.createTable(
+    slug,
+    buildTypedTable([
+      { ...legacyRow(10), id: "n1", sparse_idx: null, sparse_val: null },
+      { ...legacyRow(11), id: "n2", sparse_idx: null, sparse_val: null },
+      { ...legacyRow(1), id: "s1", sparse_idx: [1], sparse_val: [1] },
+      { ...legacyRow(2), id: "s2", sparse_idx: [1], sparse_val: [1] },
+    ])
+  );
+};
+const META = { modelId: "m1", revision: "r1", vocabSize: 100 };
+const metaEncode = (meta = META) => async (bodies, o) => {
+  if (o?.onMeta) o.onMeta(meta);
+  return bodies.map((b, i) => ({ indices: [i + 1], values: [1] }));
+};
+
+test("build record: completed rebuild of sparse-less table -> ready with encode meta", async () => {
+  await mk("ws", 5);
+  startRebuild("ws", { uri: tmp, encode: metaEncode(), cfg });
+  const j = await done("ws");
+  expect(j.state).toBe("completed");
+  expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(1);
+  const [, slug, rec] = sparseBuild.writeBuild.mock.calls[0];
+  expect(slug).toBe("ws");
+  expect(rec).toMatchObject({ ...META, state: "ready" });
+});
+
+test("build record: existing sparse rows from a different build -> mixed", async () => {
+  await mkMixed("ws");
+  global.__priorBuild = {
+    modelId: "old",
+    revision: "r0",
+    vocabSize: 100,
+    state: "ready",
+  };
+  startRebuild("ws", { uri: tmp, encode: metaEncode(), cfg });
+  const j = await done("ws");
+  expect(j.state).toBe("completed");
+  expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("mixed");
+});
+
+test("build record: existing sparse rows with no record stay unknown (D-03)", async () => {
+  await mkMixed("ws");
+  startRebuild("ws", { uri: tmp, encode: metaEncode(), cfg });
+  const j = await done("ws");
+  expect(j.state).toBe("completed");
+  expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("unknown");
+});
+
+test("build record: failed rebuilds never write", async () => {
+  await mk("ws", 3, (i) =>
+    legacyRow(i, i === 1 ? HDR + "x".repeat(1025) : HDR + body(i))
+  );
+  startRebuild("ws", { uri: tmp, encode: metaEncode(), cfg });
+  expect((await done("ws")).errorCode).toBe("SPARSE_E_TOO_LARGE");
+  expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(0);
+
+  _resetForTests();
+  locks._resetForTests();
+  await mk("ws2", 5);
+  const bad = async (b) => b.map(() => ({ indices: null, values: null }));
+  startRebuild("ws2", { uri: tmp, encode: bad, cfg });
+  expect((await done("ws2")).errorCode).toBe("REBUILD_E_NO_PROGRESS");
+  expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(0);
 });

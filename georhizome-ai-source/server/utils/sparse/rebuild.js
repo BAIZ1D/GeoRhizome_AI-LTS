@@ -20,6 +20,7 @@ const locks = require("../knowledgeSync/locks");
 const { encodeSparse, loadSparseConfig } = require("./client");
 const { bulkEncodeConfig } = require("./config");
 const { SparseError } = require("./errors");
+const { recordSparseBuild } = require("./recordBuild");
 const { buildTypedTable, ensureSparseColumns } = require("./schema");
 
 const OPEN = "<document_metadata>\n";
@@ -153,6 +154,9 @@ async function runLoop(job, { uri, encode, cfg }) {
     }
 
     const encCfg = bulkEncodeConfig(cfg);
+    const metas = [];
+    let encoded = false;
+    let hadSparseBefore = null;
 
     for (;;) {
       await table.checkoutLatest();
@@ -161,6 +165,7 @@ async function runLoop(job, { uri, encode, cfg }) {
       const nullBefore = await table.countRows("sparse_idx IS NULL");
       job.total = total;
       job.current = withSparse;
+      if (hadSparseBefore === null) hadSparseBefore = withSparse > 0;
       if (nullBefore === 0) break;
 
       const page = await table
@@ -170,10 +175,12 @@ async function runLoop(job, { uri, encode, cfg }) {
         .toArray();
       if (page.length === 0) break;
 
+      encoded = true;
       const sparse = await encode(
         page.map((r) => stripHeader(r.text)),
         {
           cfg: encCfg,
+          onMeta: (m) => metas.push(m),
           onProgress: (done) => {
             job.current = withSparse + done;
           },
@@ -187,6 +194,13 @@ async function runLoop(job, { uri, encode, cfg }) {
       await table.checkoutLatest();
       const nullAfter = await table.countRows("sparse_idx IS NULL");
       if (nullAfter >= nullBefore) return fail(job, "REBUILD_E_NO_PROGRESS");
+    }
+    // D-01..D-03: record provenance only on a clean finish and only if this
+    // run encoded something; written before the embed lock is released.
+    if (encoded) {
+      await recordSparseBuild(slug, metas, {
+        hadSparseBefore: hadSparseBefore === true,
+      });
     }
     job.current = job.total;
     job.state = "completed";

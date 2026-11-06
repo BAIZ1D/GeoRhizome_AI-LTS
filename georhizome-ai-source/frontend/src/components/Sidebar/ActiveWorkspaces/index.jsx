@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import * as Skeleton from "react-loading-skeleton";
 import "react-loading-skeleton/dist/skeleton.css";
 import Workspace from "@/models/workspace";
@@ -16,6 +16,7 @@ import { LAST_VISITED_WORKSPACE } from "@/utils/constants";
 import { safeJsonParse } from "@/utils/request";
 import useKsCatalog from "@/components/KnowledgeSync/useKsCatalog";
 import KnowledgeSyncItem from "./KnowledgeSyncItem";
+import DenseOnlyBadge from "@/components/DenseOnlyBadge";
 
 export default function ActiveWorkspaces() {
   const navigate = useNavigate();
@@ -28,6 +29,29 @@ export default function ActiveWorkspaces() {
   const isInWorkspaceSettings = !!useMatch("/workspace/:slug/settings/:tab");
   const isHomePage = !!useMatch("/");
   const { entries: ksEntries, configured: ksConfigured } = useKsCatalog();
+
+  const [sparseMap, setSparseMap] = useState({});
+  const refetchSparse = useCallback(async () => {
+    const map = await Workspace.sparseStatusAll();
+    setSparseMap(map || {});
+  }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    refetchSparse();
+    window.addEventListener("ghSparseStatusChanged", refetchSparse);
+    return () =>
+      window.removeEventListener("ghSparseStatusChanged", refetchSparse);
+  }, [loading, refetchSparse]);
+
+  const anySparseRunning = Object.values(sparseMap).some(
+    (v) => v?.job?.state === "running"
+  );
+  useEffect(() => {
+    if (!anySparseRunning) return;
+    const id = setInterval(refetchSparse, 1500);
+    return () => clearInterval(id);
+  }, [anySparseRunning, refetchSparse]);
 
   useEffect(() => {
     async function getWorkspaces() {
@@ -211,6 +235,17 @@ export default function ActiveWorkspaces() {
                             )}
                           </div>
                         </Link>
+                        <DenseOnlyBadge
+                          variant="compact"
+                          slug={workspace.slug}
+                          data={sparseMap[workspace.slug]}
+                          isAdmin={user?.role !== "default"}
+                          onStart={() =>
+                            Workspace.rebuildSparse(workspace.slug).then(
+                              refetchSparse
+                            )
+                          }
+                        />
                         <KnowledgeSyncItem
                           workspace={workspace}
                           entry={ksEntries.find(

@@ -37,6 +37,9 @@ jest.mock("../../utils/EncryptionManager", () => ({
 }));
 jest.mock("../../utils/knowledgeSync/exporter", () => ({
   exportWorkspace: jest.fn(),
+  exportSparseResponse: jest.requireActual(
+    "../../utils/knowledgeSync/exporter"
+  ).exportSparseResponse,
 }));
 jest.mock("../../utils/knowledgeSync/preview", () => ({
   previewImport: jest.fn(),

@@ -9,7 +9,10 @@ const { SystemSettings } = require("../models/systemSettings");
 const { safeLog } = require("../utils/knowledgeSync/redact");
 const { reqBody } = require("../utils/http");
 const { assertSafeSlug } = require("../utils/knowledgeSync/paths");
-const { exportWorkspace } = require("../utils/knowledgeSync/exporter");
+const {
+  exportWorkspace,
+  exportSparseResponse,
+} = require("../utils/knowledgeSync/exporter");
 const { previewImport } = require("../utils/knowledgeSync/preview");
 const { confirmImport } = require("../utils/knowledgeSync/importer");
 const { loadStaged, discardStaged } = require("../utils/knowledgeSync/stage");
@@ -142,6 +145,7 @@ function knowledgeSyncEndpoints(app) {
             bytes: r.bytes,
             rowCount: r.rowCount,
           },
+          sparse: exportSparseResponse(r.sparseSummary),
         });
       } catch (e) {
         return fail(response, e);

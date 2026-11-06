@@ -12,7 +12,15 @@ const {
   assertWithin,
 } = require("./paths");
 const { estimateBytes, requireFreeSpace } = require("./preflight");
-const { computeVectorIdHash } = require("./vectorIdHash");
+const {
+  computeVectorIdHash,
+  computeVectorIdHashFull,
+} = require("./vectorIdHash");
+const { readBuild } = require("./sparseBuild");
+const { computeSparseDigest } = require("./sparseIntegrity");
+const { stripSparseColumns } = require("./sparseStrip");
+const { hasSparseColumns } = require("../sparse/schema");
+const { sparseCounts } = require("../sparse/status");
 const { buildManifest } = require("./manifest");
 const { packDirectory } = require("./archive");
 const { encryptFile } = require("./crypto");
@@ -245,7 +253,42 @@ async function exportWorkspace({
       const rowCount = await table.countRows();
       if (rowCount !== rows.vectors.length)
         throw err("KS_E_EXPORT_INCOMPLETE", "export");
-      const vectorIdHash = await computeVectorIdHash(table);
+
+      // D-04: v2 only when at least one row carries sparse data.
+      let sparse;
+      let sparseSummary = null;
+      let vectorIdHash;
+      const hasCols = await hasSparseColumns(table);
+      const counts = hasCols ? await sparseCounts(table) : null;
+      if (counts && counts.withSparse > 0) {
+        // Build identity from the recorded build only (never config; D-03).
+        const rec = await readBuild(slug);
+        const ready = rec && rec.state === "ready";
+        const state = rec ? rec.state : "unknown";
+        sparse = {
+          modelId: ready ? rec.modelId : null,
+          revision: ready ? rec.revision : null,
+          vocabSize: ready ? rec.vocabSize : null,
+          buildState: state,
+          rowsWithSparse: counts.withSparse,
+          digest: await computeSparseDigest(table, rowCount),
+        };
+        vectorIdHash = await computeVectorIdHashFull(table, rowCount);
+        sparseSummary = {
+          state:
+            state === "ready" && counts.withSparse === rowCount
+              ? "ready"
+              : "needs_rebuild",
+          rowCount,
+          rowsWithSparse: counts.withSparse,
+        };
+      } else {
+        if (hasCols) {
+          // Zero sparse rows: archive must be exactly dense-only for v1.1.
+          await stripSparseColumns(conn, slug);
+        }
+        vectorIdHash = await computeVectorIdHash(table);
+      }
 
       // Step 7: manifest sealed as first entry.
       const versionId =
@@ -272,6 +315,7 @@ async function exportWorkspace({
         chunking: readChunking(),
         rowCount,
         vectorIdHash,
+        ...(sparse ? { sparse } : {}),
         files,
         versions: {
           lancedb: lancedbVersion(),
@@ -330,6 +374,7 @@ async function exportWorkspace({
         rowCount,
         bytes,
         manifest,
+        sparseSummary,
         docs: rowDocs.map((d) => ({
           docId: d.docId,
           filename: d.filename,
@@ -344,4 +389,14 @@ async function exportWorkspace({
   return lockHeld ? run() : locks.withWorkspaceLock(slug, "export", run);
 }
 
-module.exports = { exportWorkspace, redactPaths };
+// Export response line: state + counts only (never digest / build identity).
+function exportSparseResponse(summary) {
+  if (!summary) return null;
+  return {
+    state: summary.state,
+    rowCount: summary.rowCount,
+    rowsWithSparse: summary.rowsWithSparse,
+  };
+}
+
+module.exports = { exportWorkspace, redactPaths, exportSparseResponse };

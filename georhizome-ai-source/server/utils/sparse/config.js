@@ -65,6 +65,8 @@ function loadSparseConfig() {
   const s = readAppConfig()?.sparse || {};
   return {
     enabled: s.enabled === true,
+    modelName: typeof s.model_name === "string" ? s.model_name : null,
+    revision: typeof s.revision === "string" ? s.revision : null,
     port: num(s.port, DEFAULTS.port),
     max_input_chars: num(s.max_input_chars, DEFAULTS.max_input_chars),
     max_inputs_per_request: Math.max(

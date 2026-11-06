@@ -117,6 +117,8 @@ class Engine:
         self.last_used = 0.0
         self.info: Dict[str, Any] = {}
         self.error: Optional[str] = None
+        # Revision actually passed to the loader; set only at load time.
+        self.loaded_revision: Optional[str] = None
         self.tokenizer_status: Dict[str, Any] = {"ok": None, "error": None}
         self._load_lock = threading.Lock()
         self.infer_slot = threading.Semaphore(1)
@@ -131,6 +133,7 @@ class Engine:
             self.state = "loading"
             try:
                 self.cfg = get_sparse_settings(self.config_dir)
+                load_revision = self.cfg.get("revision")
                 t0 = time.time()
                 factory = SPARSE_FACTORY or _hf_factory
                 tok, model = factory(self.cfg)
@@ -160,6 +163,7 @@ class Engine:
                 print(f"[Sparse Error] load failed: {self.error}", flush=True)
                 raise
             self.tok, self.model = tok, model
+            self.loaded_revision = load_revision
             self.tokenizer_status = {"ok": bool(st["ok"]), "error": st["error"]}
             self.info = {"vocab_size": vocab, "device": device, "precision": precision,
                          "load_seconds": round(time.time() - t0, 2), "note": note}
@@ -228,7 +232,7 @@ class Engine:
                 idx, vals = sr.to_sparse(row)
                 data.append({"index": len(data), "indices": idx, "values": vals})
         return {"model_id": self.cfg["model_name"], "vocab_size": self.info["vocab_size"],
-                "truncated": truncated, "data": data}
+                "revision": self.loaded_revision, "truncated": truncated, "data": data}
 
     def health(self) -> Dict[str, Any]:
         loaded = self.model is not None
@@ -292,6 +296,7 @@ def sparse_encode(req: SparseRequest):
         raise HTTPException(status_code=413, detail=f"input exceeds {max_chars} characters")
     if not texts:
         return {"model_id": engine.cfg["model_name"], "vocab_size": engine.info.get("vocab_size"),
+                "revision": engine.loaded_revision if engine.model is not None else None,
                 "truncated": 0, "data": []}
     key = "timeout_ms" if engine.model is not None else "cold_timeout_ms"
     wait_s = float(engine.cfg[key]) / 1000.0

@@ -105,6 +105,7 @@ def test_encode_single_and_list(srv):
     b1, b2 = r1.json(), r2.json()
     assert r1.status_code == 200 and len(b1["data"]) == 1 and b1["vocab_size"] == VOCAB
     assert b1["model_id"] and b1["truncated"] == 0
+    assert "revision" in b1 and b1["revision"] == b2["revision"]
     assert [d["index"] for d in b2["data"]] == [0, 1]
     for d in b1["data"] + b2["data"]:
         assert d["indices"] == sorted(set(d["indices"])) and d["indices"]
@@ -194,3 +195,15 @@ def test_truncated_counted(srv, tmp_config_dir):
     with TestClient(srv.app) as c:
         r = _post(c, ["abcdefgh", "a"])
     assert r.json()["truncated"] == 1
+
+
+def test_encode_revision_is_load_time_revision(srv):
+    with TestClient(srv.app) as c:
+        r1 = _post(c, "abc")
+        used = r1.json()["revision"]
+        assert used == srv.engine.cfg.get("revision")
+        srv.engine.cfg["revision"] = "changed-after-load"
+        r2 = _post(c, "abc")
+        r3 = _post(c, [])
+    assert r2.json()["revision"] == used
+    assert r3.json()["revision"] == used

@@ -1,4 +1,5 @@
 const { SparseError } = require("./errors");
+const { SPARSE_MAX_VOCAB } = require("./constants");
 const { loadSparseConfig, resolveBaseUrl, num } = require("./config");
 const autostart = require("./autostart");
 
@@ -8,7 +9,6 @@ const autostart = require("./autostart");
  * BODY text only (D-R1); text is never altered, logged or put in errors.
  */
 const UINT16_MAX = 65535;
-const VOCAB_LIMIT = 65536;
 const CONN_CODES = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",
@@ -55,7 +55,7 @@ function validate(data, n) {
     !data ||
     !Array.isArray(data.data) ||
     data.data.length !== n ||
-    (data.vocab_size != null && !(Number(data.vocab_size) <= VOCAB_LIMIT))
+    (data.vocab_size != null && !(Number(data.vocab_size) <= SPARSE_MAX_VOCAB))
   ) {
     throw new SparseError("SPARSE_E_BAD_RESPONSE");
   }
@@ -81,7 +81,7 @@ function validate(data, n) {
 }
 
 /** One HTTP attempt for a batch. Throws SparseError or ConnFailure. */
-async function postBatch(batch, cfg, now) {
+async function postBatch(batch, cfg, now, onMeta) {
   const timeoutMs = currentTimeoutMs(cfg, now());
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -123,7 +123,13 @@ async function postBatch(batch, cfg, now) {
     } catch {
       throw new SparseError("SPARSE_E_BAD_RESPONSE");
     }
+    const meta = {
+      modelId: data?.model_id ?? null,
+      vocabSize: data?.vocab_size ?? null,
+      revision: data?.revision ?? null,
+    };
     const out = validate(data, batch.length);
+    if (typeof onMeta === "function") onMeta(meta);
     lastSuccessAt = now();
     lastStartFailureAt = 0;
     lastStartFailureError = null;
@@ -133,18 +139,18 @@ async function postBatch(batch, cfg, now) {
   }
 }
 
-async function postBatchWithBusyRetry(batch, cfg, now) {
+async function postBatchWithBusyRetry(batch, cfg, now, onMeta) {
   try {
-    return await postBatch(batch, cfg, now);
+    return await postBatch(batch, cfg, now, onMeta);
   } catch (e) {
     if (e instanceof SparseError && e.code === "SPARSE_E_BUSY") {
-      return postBatch(batch, cfg, now);
+      return postBatch(batch, cfg, now, onMeta);
     }
     throw e;
   }
 }
 
-async function encodeInner(bodies, { cfg, now, ensure, onProgress }) {
+async function encodeInner(bodies, { cfg, now, ensure, onProgress, onMeta }) {
   if (
     lastStartFailureAt &&
     now() - lastStartFailureAt < num(cfg.cold_timeout_ms, 233000)
@@ -161,7 +167,7 @@ async function encodeInner(bodies, { cfg, now, ensure, onProgress }) {
     const batch = bodies.slice(i, i + size);
     let out;
     try {
-      out = await postBatchWithBusyRetry(batch, cfg, now);
+      out = await postBatchWithBusyRetry(batch, cfg, now, onMeta);
     } catch (e) {
       if (!(e instanceof ConnFailure)) throw e;
       const fail = (reason) => {
@@ -180,7 +186,7 @@ async function encodeInner(bodies, { cfg, now, ensure, onProgress }) {
       // A freshly started server is still loading its model: go cold.
       lastSuccessAt = 0;
       try {
-        out = await postBatchWithBusyRetry(batch, cfg, now);
+        out = await postBatchWithBusyRetry(batch, cfg, now, onMeta);
       } catch (e2) {
         if (e2 instanceof ConnFailure) throw fail();
         throw e2;
@@ -196,7 +202,7 @@ async function encodeInner(bodies, { cfg, now, ensure, onProgress }) {
 /**
  * Encode chunk bodies to sparse vectors.
  * @param {string[]} bodies
- * @param {{cfg?: object, now?: () => number, ensure?: Function, onProgress?: (done:number,total:number)=>void}} [opts]
+ * @param {{cfg?: object, now?: () => number, ensure?: Function, onProgress?: (done:number,total:number)=>void, onMeta?: (m:{modelId:?string,vocabSize:?number,revision:?string})=>void}} [opts]
  * @returns {Promise<{indices: number[], values: number[]}[]>} aligned with bodies
  * @throws {SparseError}
  */
@@ -212,7 +218,13 @@ function encodeSparse(bodies, opts = {}) {
     return Promise.reject(new SparseError("SPARSE_E_TOO_LARGE"));
   }
   const run = chain.then(() =>
-    encodeInner(bodies, { cfg, now, ensure, onProgress: opts.onProgress })
+    encodeInner(bodies, {
+      cfg,
+      now,
+      ensure,
+      onProgress: opts.onProgress,
+      onMeta: opts.onMeta,
+    })
   );
   chain = run.catch(() => {});
   return run;

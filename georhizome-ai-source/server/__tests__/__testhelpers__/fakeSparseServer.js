@@ -9,10 +9,11 @@ async function start({
   maxChars = 1024,
   maxInputs = 16,
   port = 0,
+  revision = "fake-revision",
 } = {}) {
   const calls = [];
   let inflight = 0;
-  const state = { maxInflight: 0, mode, port: 0 };
+  const state = { maxInflight: 0, mode, port: 0, revision };
   const sockets = new Set();
 
   function handler(req, res) {
@@ -65,7 +66,13 @@ async function start({
         .reverse();
       setTimeout(() => {
         inflight -= 1;
-        send(200, { model_id: "fake", vocab_size: 32768, truncated: 0, data });
+        send(200, {
+          model_id: "fake",
+          vocab_size: 32768,
+          revision: state.revision,
+          truncated: 0,
+          data,
+        });
       }, 10);
     });
   }

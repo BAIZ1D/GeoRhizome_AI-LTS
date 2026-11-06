@@ -242,3 +242,35 @@ test("onProgress fires once per HTTP batch (16,32,40 of 40)", async () => {
     [40, 40],
   ]);
 });
+
+describe("onMeta", () => {
+  test("called once per successful batch with model/vocab/revision", async () => {
+    await up({ revision: "rev-x" });
+    const metas = [];
+    const texts = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const out = await encodeSparse(texts, {
+      cfg: baseCfg,
+      onMeta: (m) => metas.push(m),
+    });
+    expect(out).toHaveLength(20);
+    expect(metas).toEqual([
+      { modelId: "fake", vocabSize: 32768, revision: "rev-x" },
+      { modelId: "fake", vocabSize: 32768, revision: "rev-x" },
+    ]);
+  });
+
+  test("missing revision surfaces as null", async () => {
+    await up({ revision: undefined });
+    srv.state.revision = undefined;
+    const metas = [];
+    await encodeSparse(["a"], { cfg: baseCfg, onMeta: (m) => metas.push(m) });
+    expect(metas[0].revision).toBeNull();
+  });
+
+  test("omitting onMeta behaves as before", async () => {
+    await up();
+    const out = await encodeSparse(["a", "b"], { cfg: baseCfg });
+    expect(Array.isArray(out)).toBe(true);
+    expect(out).toHaveLength(2);
+  });
+});

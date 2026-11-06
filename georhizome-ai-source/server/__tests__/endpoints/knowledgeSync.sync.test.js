@@ -37,9 +37,8 @@ jest.mock("../../utils/EncryptionManager", () => ({
 }));
 jest.mock("../../utils/knowledgeSync/exporter", () => ({
   exportWorkspace: jest.fn(),
-  exportSparseResponse: jest.requireActual(
-    "../../utils/knowledgeSync/exporter"
-  ).exportSparseResponse,
+  exportSparseResponse: jest.requireActual("../../utils/knowledgeSync/exporter")
+    .exportSparseResponse,
 }));
 jest.mock("../../utils/knowledgeSync/preview", () => ({
   previewImport: jest.fn(),
@@ -128,6 +127,7 @@ describe("export gate", () => {
     expect(a.status).toBe(200);
     expect(a.json).toEqual({
       archive: { name: "ws-v1.grks", versionId: 1, bytes: 10, rowCount: 2 },
+      sparse: null,
     });
     expect(a.text).not.toContain("/secret/path");
   });

@@ -45,7 +45,8 @@
   "jest": {
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/__testhelpers__/"
+      "/__testhelpers__/",
+      "/knowledgeSync/v11/(manifest|publicIndex|errors|redact)\\.js$"
     ]
   },
   "devDependencies": {

@@ -1,0 +1,13 @@
+{
+  "passphrase": "golden-v1-test-passphrase",
+  "scrypt": {
+    "N": 1024,
+    "r": 8,
+    "p": 1
+  },
+  "chunkSize": 1024,
+  "rowCount": 25,
+  "versionId": 1,
+  "slug": "ws1",
+  "generatedFrom": "v1.1"
+}

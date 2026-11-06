@@ -37,6 +37,8 @@ import WorkspaceModelPicker from "./WorkspaceModelPicker";
 import SourcesSidebar, { SourcesSidebarProvider } from "./SourcesSidebar";
 import useLogo from "@/hooks/useLogo";
 import RhizomeLoader from "@/components/RhizomeLoader";
+import DenseOnlyBadge from "@/components/DenseOnlyBadge";
+import useSparseStatus from "@/hooks/useSparseStatus";
 
 export default function ChatContainer({
   workspace,
@@ -46,6 +48,7 @@ export default function ChatContainer({
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { logo } = useLogo();
+  const sparse = useSparseStatus(workspace.slug);
   const [sidebarOpen, setSidebarOpen] = useState(
     () => window.localStorage.getItem("anythingllm_sidebar_toggle") !== "closed"
   );
@@ -411,6 +414,15 @@ export default function ChatContainer({
         <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30">
           <WorkspaceModelPicker workspaceSlug={workspace.slug} />
         </div>
+        <div className="absolute top-4 right-4 md:right-6 z-30">
+          <DenseOnlyBadge
+            variant="full"
+            slug={workspace.slug}
+            data={sparse}
+            isAdmin={sparse.isAdmin}
+            onStart={sparse.start}
+          />
+        </div>
         <DnDFileUploaderWrapper>
           <div className="flex flex-col h-full w-full items-center justify-center relative">
             {/* Subtle background sprout animation */}
@@ -494,7 +506,15 @@ export default function ChatContainer({
                 </div>
 
                 {/* Right Side: Spacer to balance grid */}
-                <div className="flex items-center gap-x-4 justify-self-end"></div>
+                <div className="flex items-center gap-x-4 justify-self-end">
+                  <DenseOnlyBadge
+                    variant="full"
+                    slug={workspace.slug}
+                    data={sparse}
+                    isAdmin={sparse.isAdmin}
+                    onStart={sparse.start}
+                  />
+                </div>
               </div>
 
               <div className="contents">

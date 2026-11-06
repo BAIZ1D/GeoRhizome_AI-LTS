@@ -18,6 +18,7 @@ const { DocumentVectors } = require("../models/vectors");
 const { WorkspaceChats } = require("../models/workspaceChats");
 const { getVectorDbClass } = require("../utils/helpers");
 const sparseRebuild = require("../utils/sparse/rebuild");
+const stageStore = require("../utils/sparse/stageStore");
 const { effectiveHybrid } = require("../utils/sparse/status");
 const { loadHybridConfig } = require("../utils/hybrid/config");
 const { loadSparseConfig } = require("../utils/sparse/config");
@@ -125,11 +126,16 @@ function workspaceEndpoints(app) {
     async function (request, response) {
       try {
         const { filename } = request.query;
+        const { slug } = request.params;
+        const staged = stageStore.getForUpload(slug, filename);
+        if (staged) return response.status(200).json(staged);
         const Collector = new CollectorApi();
         const data = await Collector.getUploadProgress(filename);
-        response.status(200).json(data);
+        response.status(200).json({ ...data, stage: "convert" });
       } catch {
-        response.status(200).json({ message: "Waiting for processor..." });
+        response
+          .status(200)
+          .json({ message: "Waiting for processor...", stage: "convert" });
       }
     }
   );
@@ -1112,7 +1118,7 @@ function workspaceEndpoints(app) {
             .status(500)
             .json({
               success: false,
-              error: `Document processing API is not online. Document ${originalname} will not be processed automatically.`,
+              error: "UPLOAD_E_PROCESSING",
             })
             .end();
           return;
@@ -1121,7 +1127,11 @@ function workspaceEndpoints(app) {
         const { success, reason, documents } =
           await Collector.processDocument(originalname);
         if (!success || documents?.length === 0) {
-          response.status(500).json({ success: false, error: reason }).end();
+          console.error("upload-and-embed processing failed:", reason);
+          response
+            .status(500)
+            .json({ success: false, error: "UPLOAD_E_PROCESSING" })
+            .end();
           return;
         }
 
@@ -1138,16 +1148,29 @@ function workspaceEndpoints(app) {
         );
 
         const document = documents[0];
-        const { failedToEmbed = [], errors = [] } = await Document.addDocuments(
-          currWorkspace,
-          [document.location],
-          response.locals?.user?.id
-        );
+        stageStore.bind(currWorkspace.slug, originalname, document.location);
+        let result;
+        try {
+          result = await Document.addDocuments(
+            currWorkspace,
+            [document.location],
+            response.locals?.user?.id
+          );
+        } catch (e) {
+          stageStore.fail(currWorkspace.slug, originalname, "UPLOAD_E_EMBED");
+          throw e;
+        }
+        const { failedToEmbed = [], errors = [], errorCodes = [] } = result;
 
-        if (failedToEmbed.length > 0)
+        if (failedToEmbed.length > 0) {
+          const code = errorCodes[0] || "UPLOAD_E_EMBED";
+          console.error("upload-and-embed embed failed:", errors?.[0]);
+          stageStore.fail(currWorkspace.slug, originalname, code);
           return response
             .status(200)
-            .json({ success: false, error: errors?.[0], document: null });
+            .json({ success: false, error: code, document: null });
+        }
+        stageStore.complete(currWorkspace.slug, originalname);
 
         response.status(200).json({
           success: true,
@@ -1156,7 +1179,9 @@ function workspaceEndpoints(app) {
         });
       } catch (e) {
         console.error(e.message, e);
-        response.sendStatus(500).end();
+        response
+          .status(500)
+          .json({ success: false, error: "UPLOAD_E_EMBED", document: null });
       }
     }
   );

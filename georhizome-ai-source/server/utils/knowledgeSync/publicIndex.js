@@ -1,5 +1,5 @@
 const { KnowledgeSyncError } = require("./errors");
-const { MANIFEST_FORMAT_VERSION } = require("./manifest");
+const { SUPPORTED_FORMAT_VERSIONS } = require("./manifest");
 
 const RELEASE_BODY =
   "Encrypted GeoRhizome knowledge archive. Not usable without the team passphrase.";
@@ -31,7 +31,8 @@ function validatePublicIndex(idx) {
     ],
     "index"
   );
-  if (idx.formatVersion !== MANIFEST_FORMAT_VERSION) throw bad("formatVersion");
+  if (!SUPPORTED_FORMAT_VERSIONS.includes(idx.formatVersion))
+    throw bad("formatVersion");
   if (!Number.isInteger(idx.versionId) || idx.versionId < 1)
     throw bad("versionId");
   exactKeys(idx.embedder, ["id", "dimension"], "embedder");

@@ -80,3 +80,16 @@ test("catalog", () => {
     validateCatalog({ formatVersion: 2, entries: [e("ZZ")] })
   ).toThrow();
 });
+
+test("index accepts formatVersion 1 and 2, rejects 3, never carries sparse", () => {
+  const idx = buildPublicIndex(manifest, [{ size: 3, sha256: "c".repeat(64) }]);
+  expect(validatePublicIndex({ ...idx, formatVersion: 2 }).formatVersion).toBe(
+    2
+  );
+  expect(validatePublicIndex({ ...idx, formatVersion: 1 }).formatVersion).toBe(
+    1
+  );
+  expect(() => validatePublicIndex({ ...idx, formatVersion: 3 })).toThrow();
+  expect(() => validatePublicIndex({ ...idx, sparse: {} })).toThrow();
+  expect(Object.keys(idx)).not.toContain("sparse");
+});

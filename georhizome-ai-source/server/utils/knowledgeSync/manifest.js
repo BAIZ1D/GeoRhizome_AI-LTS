@@ -1,7 +1,12 @@
 const crypto = require("crypto");
 const { KnowledgeSyncError } = require("./errors");
 
+const { SPARSE_MAX_VOCAB } = require("../sparse/constants");
+
+// MANIFEST_FORMAT_VERSION is the version emitted when no sparse block exists.
 const MANIFEST_FORMAT_VERSION = 1;
+const SUPPORTED_FORMAT_VERSIONS = Object.freeze([1, 2]);
+const SPARSE_BUILD_STATES = ["ready", "mixed", "unknown"];
 const HEX64 = /^[0-9a-f]{64}$/;
 const RID_RE = /^[0-9a-f]{8}$/;
 
@@ -38,24 +43,66 @@ function releaseTag(randomId, versionId) {
   return `ks-${randomId}-v${versionId}`;
 }
 
+const V1_KEYS = [
+  "formatVersion",
+  "workspace",
+  "versionId",
+  "embedder",
+  "chunking",
+  "rowCount",
+  "vectorIdHash",
+  "files",
+  "versions",
+  "createdAt",
+];
+
+function validateSparseBlock(sp, rowCount) {
+  exactKeys(
+    sp,
+    [
+      "buildState",
+      "modelId",
+      "revision",
+      "vocabSize",
+      "rowsWithSparse",
+      "digest",
+    ],
+    "sparse"
+  );
+  if (!SPARSE_BUILD_STATES.includes(sp.buildState)) throw bad("sparse");
+  if (
+    !Number.isInteger(sp.rowsWithSparse) ||
+    sp.rowsWithSparse < 0 ||
+    sp.rowsWithSparse > rowCount
+  )
+    throw bad("sparse");
+  if (typeof sp.digest !== "string" || !HEX64.test(sp.digest))
+    throw bad("sparse");
+  if (sp.buildState === "ready") {
+    if (!nonEmptyStr(sp.modelId) || !nonEmptyStr(sp.revision))
+      throw bad("sparse");
+    if (!posInt(sp.vocabSize) || sp.vocabSize > SPARSE_MAX_VOCAB)
+      throw bad("sparse");
+  } else {
+    const okStr = (v) => v === null || nonEmptyStr(v);
+    if (!okStr(sp.modelId) || !okStr(sp.revision)) throw bad("sparse");
+    if (
+      sp.vocabSize !== null &&
+      (!posInt(sp.vocabSize) || sp.vocabSize > SPARSE_MAX_VOCAB)
+    )
+      throw bad("sparse");
+  }
+}
+
 function validateManifest(m) {
+  if (!isObj(m)) throw bad("manifest");
+  if (!SUPPORTED_FORMAT_VERSIONS.includes(m.formatVersion))
+    throw bad("formatVersion");
   exactKeys(
     m,
-    [
-      "formatVersion",
-      "workspace",
-      "versionId",
-      "embedder",
-      "chunking",
-      "rowCount",
-      "vectorIdHash",
-      "files",
-      "versions",
-      "createdAt",
-    ],
+    m.formatVersion === 2 ? [...V1_KEYS, "sparse"] : V1_KEYS,
     "manifest"
   );
-  if (m.formatVersion !== MANIFEST_FORMAT_VERSION) throw bad("formatVersion");
   exactKeys(m.workspace, ["name", "slug", "randomId"], "workspace");
   if (!nonEmptyStr(m.workspace.name) || !nonEmptyStr(m.workspace.slug))
     throw bad("workspace");
@@ -82,6 +129,7 @@ function validateManifest(m) {
   if (!Number.isInteger(m.rowCount) || m.rowCount < 0) throw bad("rowCount");
   if (typeof m.vectorIdHash !== "string" || !HEX64.test(m.vectorIdHash))
     throw bad("vectorIdHash");
+  if (m.formatVersion === 2) validateSparseBlock(m.sparse, m.rowCount);
   if (!Array.isArray(m.files)) throw bad("files");
   for (const f of m.files) {
     exactKeys(f, ["path", "size", "sha256"], "files");
@@ -100,7 +148,7 @@ function validateManifest(m) {
 
 function buildManifest(fields) {
   const m = {
-    formatVersion: MANIFEST_FORMAT_VERSION,
+    formatVersion: fields.sparse ? 2 : MANIFEST_FORMAT_VERSION,
     workspace: fields.workspace,
     versionId: fields.versionId,
     embedder: fields.embedder,
@@ -111,6 +159,7 @@ function buildManifest(fields) {
     versions: fields.versions,
     createdAt: fields.createdAt || new Date().toISOString(),
   };
+  if (fields.sparse) m.sparse = fields.sparse;
   return validateManifest(m);
 }
 
@@ -118,6 +167,7 @@ module.exports = {
   buildManifest,
   validateManifest,
   MANIFEST_FORMAT_VERSION,
+  SUPPORTED_FORMAT_VERSIONS,
   newRandomId,
   releaseTag,
 };

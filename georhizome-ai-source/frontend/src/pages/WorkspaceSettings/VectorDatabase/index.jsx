@@ -9,6 +9,7 @@ import ResetDatabase from "./ResetDatabase";
 import VectorCount from "./VectorCount";
 import VectorSearchMode from "./VectorSearchMode";
 import HybridSearch from "./HybridSearch";
+import SparseRebuild from "./SparseRebuild";
 import CTAButton from "@/components/lib/CTAButton";
 
 export default function VectorDatabase({ workspace }) {
@@ -66,6 +67,7 @@ export default function VectorDatabase({ workspace }) {
         />
         <ResetDatabase workspace={workspace} />
       </form>
+      <SparseRebuild workspace={workspace} />
     </div>
   );
 }

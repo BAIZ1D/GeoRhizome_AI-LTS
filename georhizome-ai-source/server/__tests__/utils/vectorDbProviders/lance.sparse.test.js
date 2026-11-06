@@ -30,6 +30,11 @@ jest.mock("../../../models/vectors", () => ({
     where: jest.fn(async () => []),
   },
 }));
+jest.mock("../../../utils/knowledgeSync/sparseBuild", () => ({
+  ...jest.requireActual("../../../utils/knowledgeSync/sparseBuild"),
+  readBuild: jest.fn(async () => global.__priorBuild || null),
+  writeBuild: jest.fn(async () => {}),
+}));
 jest.mock("../../../utils/knowledgeSync/marker", () => ({
   isSynced: jest.fn(async () => false),
 }));
@@ -54,6 +59,7 @@ jest.mock("../../../utils/helpers", () => ({
   getEmbeddingEngineSelection: jest.fn(),
 }));
 
+const sparseBuild = require("../../../utils/knowledgeSync/sparseBuild");
 const { getEmbeddingEngineSelection } = require("../../../utils/helpers");
 const files = require("../../../utils/files");
 const { DocumentVectors } = require("../../../models/vectors");
@@ -117,6 +123,9 @@ beforeEach(() => {
   });
   DocumentVectors.bulkInsert.mockClear();
   DocumentVectors.delete.mockClear();
+  global.__priorBuild = null;
+  sparseBuild.readBuild.mockClear();
+  sparseBuild.writeBuild.mockClear();
   autostart.ensureSparseServer.mockClear();
   autostart.ensureSparseServer.mockResolvedValue(false);
 });
@@ -416,5 +425,83 @@ describe("lance sparse write path", () => {
     expect(res2.vectorized).toBe(true);
     expect(embedder.embedChunks).toHaveBeenCalled();
     expect(await (await open(ns2)).countRows()).toBe(3);
+  });
+
+  describe("build record (D-01..D-03)", () => {
+    test("fresh upload -> ready with encode meta", async () => {
+      const ns = nextNs();
+      const res = await upload(ns, doc3());
+      expect(res.vectorized).toBe(true);
+      expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(1);
+      const [, slug, rec] = sparseBuild.writeBuild.mock.calls[0];
+      expect(slug).toBe(ns);
+      expect(rec.state).toBe("ready");
+      expect(typeof rec.modelId).toBe("string");
+      expect(Number.isInteger(rec.vocabSize)).toBe(true);
+    });
+
+    test("different recorded build + existing sparse rows -> mixed, upload not blocked", async () => {
+      const ns = nextNs();
+      await upload(ns, doc3());
+      sparseBuild.writeBuild.mockClear();
+      global.__priorBuild = {
+        modelId: "other-model",
+        revision: "zzz",
+        vocabSize: 7,
+        state: "ready",
+      };
+      const res = await upload(ns, doc3("D", "E", "F"), { docId: "doc-2" });
+      expect(res.vectorized).toBe(true);
+      expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("mixed");
+    });
+
+    test("legacy sparse rows with no record -> unknown", async () => {
+      const ns = nextNs();
+      await upload(ns, doc3());
+      sparseBuild.writeBuild.mockClear();
+      global.__priorBuild = null;
+      const res = await upload(ns, doc3("G", "H", "I"), { docId: "doc-3" });
+      expect(res.vectorized).toBe(true);
+      expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("unknown");
+    });
+
+    test("encode failure -> no record write, vectorized:false", async () => {
+      server.setMode("ok");
+      const prev = process.env.SPARSE_BASE_PATH;
+      process.env.SPARSE_BASE_PATH = "http://127.0.0.1:1/v1";
+      try {
+        const res = await upload(nextNs(), doc3());
+        expect(res.vectorized).toBe(false);
+        expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(0);
+      } finally {
+        process.env.SPARSE_BASE_PATH = prev;
+      }
+    });
+
+    test("record write failure -> vectorized:false", async () => {
+      sparseBuild.writeBuild.mockRejectedValueOnce(new Error("db down"));
+      const res = await upload(nextNs(), doc3());
+      expect(res.vectorized).toBe(false);
+    });
+
+    test("cache branch also records", async () => {
+      files.cachedVectorInformation.mockResolvedValue({
+        exists: true,
+        chunks: [
+          [
+            {
+              id: "c1",
+              values: vecOf("c1"),
+              metadata: { text: "t", content_hash: "h1" },
+              body: "cached body 1",
+            },
+          ],
+        ],
+      });
+      const res = await upload(nextNs(), doc3(), { skipCache: false });
+      expect(res.vectorized).toBe(true);
+      expect(sparseBuild.writeBuild).toHaveBeenCalledTimes(1);
+      expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("ready");
+    });
   });
 });

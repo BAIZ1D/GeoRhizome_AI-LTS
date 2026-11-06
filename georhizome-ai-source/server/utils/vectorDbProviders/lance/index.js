@@ -12,6 +12,7 @@ const locks = require("../../knowledgeSync/locks");
 const marker = require("../../knowledgeSync/marker");
 const { KnowledgeSyncError } = require("../../knowledgeSync/errors");
 const { encodeSparse } = require("../../sparse/client");
+const { recordSparseBuild } = require("../../sparse/recordBuild");
 const stageStore = require("../../sparse/stageStore");
 const { isSparseError } = require("../../sparse/errors");
 const { loadSparseConfig, bulkEncodeConfig } = require("../../sparse/config");
@@ -640,6 +641,13 @@ class LanceDb extends VectorDatabase {
     return sparseCountsOf(await client.openTable(namespace));
   }
 
+  /** True when the namespace table already holds sparse-encoded rows. */
+  async hadSparseBefore(client, namespace) {
+    if (!(await this.namespaceExists(client, namespace))) return false;
+    const c = await sparseCountsOf(await client.openTable(namespace));
+    return c.withSparse > 0;
+  }
+
   async deleteDocumentFromNamespace(namespace, docId) {
     locks.assertNotSyncing(namespace);
     const { client } = await this.connect();
@@ -706,9 +714,10 @@ class LanceDb extends VectorDatabase {
           cachedRecords.every((r) => typeof r?.body === "string")
         ) {
           const { client } = await this.connect();
+          const metas = [];
           const sparseVectors = await encodeSparse(
             cachedRecords.map((r) => r.body),
-            { cfg: bulkEncodeConfig() }
+            { cfg: bulkEncodeConfig(), onMeta: (m) => metas.push(m) }
           );
           const documentVectors = [];
           const submissions = [];
@@ -726,7 +735,11 @@ class LanceDb extends VectorDatabase {
             });
           });
 
+          const hadSparse = await this.hadSparseBefore(client, namespace);
           await this.updateOrCreateCollection(client, submissions, namespace);
+          await recordSparseBuild(namespace, metas, {
+            hadSparseBefore: hadSparse,
+          });
           await DocumentVectors.bulkInsert(documentVectors);
           return { vectorized: true, error: null };
         }
@@ -874,8 +887,10 @@ class LanceDb extends VectorDatabase {
         // IDX-02/D2/D3: encode ALL bodies BEFORE any table write, always,
         // regardless of hybrid or sparse.enabled. SparseError propagates to
         // the catch below as {vectorized:false, error: ja+en}.
+        const metas = [];
         const sparseVectors = await encodeSparse(keptBodies, {
           cfg: bulkEncodeConfig(),
+          onMeta: (m) => metas.push(m),
           onProgress: (done, total) => {
             if (!progressCtx?.workspaceSlug || !progressCtx?.filename) return;
             stageStore.setStage(
@@ -902,7 +917,12 @@ class LanceDb extends VectorDatabase {
 
         this.logger("Inserting vectorized chunks into LanceDB collection.");
         const { client } = await this.connect();
+        const hadSparse = await this.hadSparseBefore(client, namespace);
         await this.updateOrCreateCollection(client, submissions, namespace);
+        // D-01..D-03: provenance from encode meta, only after the write.
+        await recordSparseBuild(namespace, metas, {
+          hadSparseBefore: hadSparse,
+        });
 
         // D-R3: drop replaced dense-only rows. Ownership of the re-added
         // chunk moves to the CURRENT docId via the normal bulkInsert below.

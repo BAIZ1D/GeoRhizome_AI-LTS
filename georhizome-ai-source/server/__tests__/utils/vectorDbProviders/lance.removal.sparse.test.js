@@ -39,6 +39,11 @@ jest.mock("../../../models/vectors", () => {
     },
   };
 });
+jest.mock("../../../utils/knowledgeSync/sparseBuild", () => ({
+  ...jest.requireActual("../../../utils/knowledgeSync/sparseBuild"),
+  readBuild: jest.fn(async () => null),
+  writeBuild: jest.fn(async () => {}),
+}));
 jest.mock("../../../utils/knowledgeSync/marker", () => ({
   isSynced: jest.fn(async () => false),
 }));

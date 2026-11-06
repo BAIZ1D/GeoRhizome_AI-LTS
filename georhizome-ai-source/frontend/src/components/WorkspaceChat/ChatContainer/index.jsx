@@ -414,7 +414,7 @@ export default function ChatContainer({
         <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30">
           <WorkspaceModelPicker workspaceSlug={workspace.slug} />
         </div>
-        <div className="absolute top-4 right-4 md:right-6 z-30">
+        <div className="absolute top-4 right-[64px] md:right-[72px] z-30">
           <DenseOnlyBadge
             variant="full"
             slug={workspace.slug}

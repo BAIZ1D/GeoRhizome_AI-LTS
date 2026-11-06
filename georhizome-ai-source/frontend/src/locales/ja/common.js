@@ -1672,7 +1672,57 @@ const TRANSLATIONS = {
       parsing: "ページ {{current}}/{{total}} を解析中... (Tesseract OCR)",
       stage1: "ステージ 1: PDF → Markdown OCR 変換中...",
       stage2: "ステージ 2: Markdown をワークスペースRAGに埋め込み中...",
-      complete: "✅ 100% 変換および埋め込み完了！",
+      convert: "PDF を Markdown に変換中（OCR）…",
+      dense: "密ベクトル: {{current}} / {{total}} チャンク",
+      sparse: "スパース索引: {{current}} / {{total}} チャンク",
+      complete: "✅ 完了: 密ベクトルとスパース索引を作成しました",
+      errorSparseDown:
+        "スパース検索サーバーに接続できないため、ファイルを登録できませんでした。サーバーを起動してから再度アップロードしてください。",
+      errorTooLarge:
+        "チャンクが長すぎるためスパース索引を作成できません。ファイルを再アップロードしてください。",
+      errorProcessing:
+        "ファイルを処理できませんでした。形式を確認してから再度アップロードしてください。",
+      errorEmbed: "ファイルを登録できませんでした。もう一度お試しください。",
+    },
+  },
+  sparseIndex: {
+    badge: {
+      label: "密ベクトルのみ",
+      aria: "スパース索引が未作成のため、密ベクトル検索のみを使用しています",
+      tooltipMissing:
+        "スパース索引が未作成です（{{total}} チャンク）。再構築するとハイブリッド検索を利用できます。",
+      tooltipPartial:
+        "スパース索引は一部のみ作成済みです（{{withSparse}} / {{total}} チャンク）。再構築すると残りのチャンクも検索対象になります。",
+      tooltipNonAdmin:
+        "スパース索引が完成していません。管理者に再構築を依頼してください。",
+      rebuildShort: "再構築",
+    },
+    status: {
+      missing: "未作成",
+      partial: "一部作成",
+      ready: "作成済み",
+    },
+    rebuild: {
+      title: "スパース索引の再構築",
+      description:
+        "保存済みのチャンク本文からスパース索引を作成します。密ベクトルの再計算や元のファイルは不要です。途中で中断しても、再実行時は未作成のチャンクだけを処理します。",
+      cta: "索引を再構築",
+      running: "再構築中…",
+      denseSkipped: "密ベクトル: 既存のため省略",
+      sparseProgress: "スパース索引: {{current}} / {{total}} チャンク",
+      success: "スパース索引の再構築が完了しました。",
+      errorUnavailable:
+        "検索サーバーに接続できません。起動を確認してから、もう一度お試しください。",
+      errorTooLarge:
+        "長すぎるチャンクがあるため再構築できません。該当ドキュメントを再アップロードしてください。",
+      errorGeneric: "スパース索引の再構築に失敗しました。（{{code}}）",
+      interrupted:
+        "サーバーの再起動により中断されました。「索引を再構築」で未完了のチャンクから再開できます。",
+      empty:
+        "対象のチャンクがありません。ドキュメントを追加すると、ここでスパース索引を作成できます。",
+      counts: "{{withSparse}} / {{total}} チャンク",
+      oversizedCount: "長すぎるチャンク: {{count}} 件",
+      oversizedLocations: "該当ドキュメント",
     },
   },
   workspace: {

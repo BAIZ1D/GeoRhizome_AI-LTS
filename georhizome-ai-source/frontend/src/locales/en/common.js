@@ -1663,7 +1663,55 @@ const TRANSLATIONS = {
       parsing: "Parsing page {{current}} of {{total}}... (Tesseract OCR)",
       stage1: "Stage 1: PDF → Markdown OCR Conversion...",
       stage2: "Stage 2: Embedding Markdown into Workspace RAG...",
-      complete: "✅ 100% Converted & Embedded!",
+      convert: "Converting PDF to Markdown (OCR)…",
+      dense: "Dense vectors: {{current}} / {{total}} chunks",
+      sparse: "Sparse index: {{current}} / {{total}} chunks",
+      complete: "✅ Done: dense vectors and sparse index built",
+      errorSparseDown:
+        "Could not reach the sparse search server, so the file was not added. Start the server and upload again.",
+      errorTooLarge: "A chunk is too long to index. Please re-upload the file.",
+      errorProcessing:
+        "The file could not be processed. Check the format and upload again.",
+      errorEmbed: "The file could not be added. Please try again.",
+    },
+  },
+  sparseIndex: {
+    badge: {
+      label: "Dense only",
+      aria: "Sparse index not built; answers use dense search only",
+      tooltipMissing:
+        "Sparse index not built ({{total}} chunks). Rebuild to enable hybrid search.",
+      tooltipPartial:
+        "Sparse index partially built ({{withSparse}} / {{total}} chunks). Rebuild to include the remaining chunks in search.",
+      tooltipNonAdmin:
+        "The sparse index is not complete. Ask an admin to rebuild it.",
+      rebuildShort: "Rebuild",
+    },
+    status: {
+      missing: "Not built",
+      partial: "Partially built",
+      ready: "Ready",
+    },
+    rebuild: {
+      title: "Rebuild sparse index",
+      description:
+        "Builds the sparse index from stored chunk text. Dense vectors are not recomputed and source files are not needed. If interrupted, a rerun processes only the chunks that are still missing.",
+      cta: "Rebuild index",
+      running: "Rebuilding…",
+      denseSkipped: "Dense vectors: skipped (already stored)",
+      sparseProgress: "Sparse index: {{current}} / {{total}} chunks",
+      success: "Sparse index rebuild complete.",
+      errorUnavailable:
+        "Cannot reach the search server. Check that it is running, then try again.",
+      errorTooLarge:
+        "Rebuild stopped: some chunks are too long. Re-upload the affected documents.",
+      errorGeneric: "Sparse index rebuild failed. ({{code}})",
+      interrupted:
+        "Interrupted by a server restart. Rebuild index to resume the remaining chunks.",
+      empty: "No chunks yet. Add documents to build the sparse index here.",
+      counts: "{{withSparse}} / {{total}} chunks",
+      oversizedCount: "Oversized chunks: {{count}}",
+      oversizedLocations: "Affected documents",
     },
   },
   workspace: {

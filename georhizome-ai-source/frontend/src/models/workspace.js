@@ -254,6 +254,49 @@ const Workspace = {
       .then((res) => res.ok)
       .catch(() => false);
   },
+  sparseStatus: async function (slug) {
+    return await fetch(`${API_BASE}/workspace/${slug}/sparse-status`, {
+      method: "GET",
+      headers: baseHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  },
+  sparseStatusAll: async function () {
+    const body = await fetch(`${API_BASE}/workspaces/sparse-status`, {
+      method: "GET",
+      headers: baseHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+    return body?.statuses ?? {};
+  },
+  rebuildSparse: async function (slug) {
+    try {
+      const res = await fetch(`${API_BASE}/workspace/${slug}/sparse-rebuild`, {
+        method: "POST",
+        headers: baseHeaders(),
+      });
+      const body = await res.json().catch(() => ({}));
+      return {
+        ok: res.ok,
+        status: res.status,
+        job: body?.job ?? null,
+        error: body?.error ?? null,
+      };
+    } catch {
+      return { ok: false, status: 0, job: null, error: "NETWORK" };
+    }
+  },
+  sparseJob: async function (slug) {
+    const body = await fetch(`${API_BASE}/workspace/${slug}/sparse-rebuild`, {
+      method: "GET",
+      headers: baseHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+    return body?.job ?? null;
+  },
   uploadFile: async function (slug, formData) {
     const response = await fetch(`${API_BASE}/workspace/${slug}/upload`, {
       method: "POST",

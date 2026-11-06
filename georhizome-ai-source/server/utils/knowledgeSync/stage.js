@@ -10,7 +10,14 @@ const {
   assertSafeSlug,
 } = require("./paths");
 const { requireFreeSpace } = require("./preflight");
-const { computeVectorIdHash } = require("./vectorIdHash");
+const {
+  computeVectorIdHash,
+  computeVectorIdHashFull,
+} = require("./vectorIdHash");
+const { verifySparseIntegrity } = require("./sparseIntegrity");
+const { stripSparseColumns } = require("./sparseStrip");
+const { effectiveSparseBuild } = require("./sparseBuild");
+const { classifySparse } = require("./sparseClassify");
 const { validateManifest } = require("./manifest");
 const { extractArchive } = require("./archive");
 const { decryptFile } = require("./crypto");
@@ -56,8 +63,31 @@ async function verifyContents(x, manifest) {
   const dim = vf && vf.type && vf.type.listSize;
   if (dim !== manifest.embedder.dimension)
     throw err("KS_E_DIM_MISMATCH", "verify");
-  if ((await computeVectorIdHash(table)) !== manifest.vectorIdHash)
-    throw err("KS_E_MANIFEST", "verify");
+  // D-05: v2 hashes every row; v1 keeps the legacy (default-scan) hash.
+  const idHash =
+    manifest.formatVersion === 2
+      ? await computeVectorIdHashFull(table, manifest.rowCount)
+      : await computeVectorIdHash(table);
+  if (idHash !== manifest.vectorIdHash) throw err("KS_E_MANIFEST", "verify");
+}
+
+/**
+ * D-06..D-08: integrity first (v2 only), then classification, then strip of
+ * the STAGED copy only when the sparse data cannot be kept.
+ */
+async function sparseStage(x, manifest) {
+  const slug = manifest.workspace.slug;
+  const lancedb = require("@lancedb/lancedb");
+  const conn = await lancedb.connect(path.join(x, "lancedb"));
+  if (manifest.formatVersion === 2) {
+    const table = await conn.openTable(slug);
+    await verifySparseIntegrity(table, manifest.sparse, {
+      rowCount: manifest.rowCount,
+    });
+  }
+  const sparse = classifySparse(manifest, effectiveSparseBuild());
+  if (sparse.state === "needs_rebuild") await stripSparseColumns(conn, slug);
+  return sparse;
 }
 
 async function readRows(x, manifest) {
@@ -142,12 +172,14 @@ async function stageArchive({ archiveName, passphrase, config } = {}) {
     }
     await verifyContents(x, manifest);
     const rows = await readRows(x, manifest);
+    const sparse = await sparseStage(x, manifest);
     return {
       jobId,
       dir,
       manifest,
       rows,
       archiveBytes,
+      sparse,
       stagedLance: path.join(x, "lancedb", manifest.workspace.slug + ".lance"),
       stagedDocs: path.join(x, "documents"),
     };
@@ -196,6 +228,7 @@ async function loadStaged(previewId, { config, allowExpired = false } = {}) {
       jobId: previewId,
       dir,
       meta,
+      sparse: (meta && meta.sparse) || null,
       manifest,
       rows,
       stagedLance: path.join(x, "lancedb", manifest.workspace.slug + ".lance"),

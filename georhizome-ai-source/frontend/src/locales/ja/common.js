@@ -1670,8 +1670,6 @@ const TRANSLATIONS = {
   upload: {
     progress: {
       parsing: "ページ {{current}}/{{total}} を解析中... (Tesseract OCR)",
-      stage1: "ステージ 1: PDF → Markdown OCR 変換中...",
-      stage2: "ステージ 2: Markdown をワークスペースRAGに埋め込み中...",
       convert: "PDF を Markdown に変換中（OCR）…",
       dense: "密ベクトル: {{current}} / {{total}} チャンク",
       sparse: "スパース索引: {{current}} / {{total}} チャンク",

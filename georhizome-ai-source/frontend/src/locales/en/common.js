@@ -1661,8 +1661,6 @@ const TRANSLATIONS = {
   upload: {
     progress: {
       parsing: "Parsing page {{current}} of {{total}}... (Tesseract OCR)",
-      stage1: "Stage 1: PDF → Markdown OCR Conversion...",
-      stage2: "Stage 2: Embedding Markdown into Workspace RAG...",
       convert: "Converting PDF to Markdown (OCR)…",
       dense: "Dense vectors: {{current}} / {{total}} chunks",
       sparse: "Sparse index: {{current}} / {{total}} chunks",

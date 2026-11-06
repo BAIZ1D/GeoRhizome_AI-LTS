@@ -310,12 +310,12 @@ test("build record: existing sparse rows from a different build -> mixed", async
   expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("mixed");
 });
 
-test("build record: existing sparse rows with no record stay unknown (D-03)", async () => {
+test("build record: existing sparse rows with no record -> full rebuild -> ready (14-09)", async () => {
   await mkMixed("ws");
   startRebuild("ws", { uri: tmp, encode: metaEncode(), cfg });
   const j = await done("ws");
   expect(j.state).toBe("completed");
-  expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("unknown");
+  expect(sparseBuild.writeBuild.mock.calls[0][2].state).toBe("ready");
 });
 
 test("build record: failed rebuilds never write", async () => {

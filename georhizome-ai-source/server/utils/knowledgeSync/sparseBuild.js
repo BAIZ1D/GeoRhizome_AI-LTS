@@ -140,6 +140,7 @@ function mergeMetaSequence(metas) {
 
 module.exports = {
   buildLabel,
+  sanitize,
   readBuild,
   writeBuild,
   deleteBuild,

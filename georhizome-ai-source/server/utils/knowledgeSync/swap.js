@@ -5,6 +5,7 @@ const { getKnowledgeSyncConfig } = require("./config");
 const paths = require("./paths");
 const journalLib = require("./journal");
 const marker = require("./marker");
+const sparseBuild = require("./sparseBuild");
 const locks = require("./locks");
 const { buildSnapshotRows } = require("./docmap");
 const { safeLog } = require("./redact");
@@ -101,6 +102,7 @@ async function finishSwap(journal) {
       ["docs", journal.hadDocs],
       ["rows.json", true],
       ["marker.json", true],
+      ["sparse_build.json", true],
     ];
     for (const [name, had] of plan) {
       const src = path.join(pend, name);
@@ -167,6 +169,9 @@ async function commitDb(ctx, cfg) {
           jobId: ctx.jobId,
         });
       else await marker.deleteMarker(tx, slug);
+      if (source.sparseBuild)
+        await sparseBuild.writeBuild(tx, slug, source.sparseBuild);
+      else await sparseBuild.deleteBuild(tx, slug);
       // Explicit commit token, atomic with the rest of the transaction.
       await marker.writeCommitToken(tx, ctx.jobId);
     },
@@ -217,6 +222,10 @@ async function runSwap(ctx, { config } = {}) {
     await fs.promises.writeFile(
       path.join(pend, "marker.json"),
       JSON.stringify(await marker.readMarker(slug))
+    );
+    await fs.promises.writeFile(
+      path.join(pend, "sparse_build.json"),
+      JSON.stringify(await sparseBuild.readBuild(slug))
     );
     journal = await journalLib.updateJournal(jobId, { state: "swapping" });
 

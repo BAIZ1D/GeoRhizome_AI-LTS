@@ -3,6 +3,7 @@ const path = require("path");
 const paths = require("./paths");
 const locks = require("./locks");
 const marker = require("./marker");
+const sparseBuild = require("./sparseBuild");
 const { assertWorkspaceAccess } = require("./access");
 const { KnowledgeSyncError } = require("./errors");
 
@@ -59,6 +60,7 @@ async function wipeWorkspace({ slug, userId, user, multiUser } = {}) {
           where: { workspaceId: ws.id },
         });
         await marker.deleteMarker(tx, slug);
+        await sparseBuild.deleteBuild(tx, slug);
       });
       return { slug, wiped: true };
     },

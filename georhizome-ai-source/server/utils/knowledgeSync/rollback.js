@@ -50,6 +50,17 @@ async function rollbackWorkspace({
     const oldMarker = (await exists(path.join(bk, "marker.json")))
       ? await readJson(path.join(bk, "marker.json"))
       : null;
+    let oldBuild = null;
+    try {
+      const raw = JSON.parse(
+        await fs.promises.readFile(path.join(bk, "sparse_build.json"), "utf-8")
+      );
+      const rec = require("./sparseBuild").sanitize(raw);
+      // Only a well-formed "ready" record is trusted; anything else -> no record.
+      oldBuild = rec && rec.state !== "unknown" ? rec : null;
+    } catch {
+      oldBuild = null;
+    }
     const jobId = crypto.randomUUID();
     await fs.promises.mkdir(journalLib.jobDir(jobId), { recursive: true });
     const lance = path.join(bk, "lance");
@@ -68,6 +79,7 @@ async function rollbackWorkspace({
           marker: oldMarker
             ? { ...oldMarker, jobId, syncedAt: new Date().toISOString() }
             : null,
+          sparseBuild: oldBuild,
         },
       },
       { config: cfg }

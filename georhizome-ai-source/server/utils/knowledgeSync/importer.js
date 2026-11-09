@@ -101,6 +101,20 @@ async function confirmImportClaimed({
       await journalLib.removeJournalFile(staged.jobId);
   };
 
+  const sp = (staged.meta && staged.meta.sparse) || null;
+  const sparseSrc =
+    sp && sp.state === "ready" && sp.build && typeof sp.build === "object"
+      ? { ...sp.build, state: "ready" }
+      : null;
+  const sparsePublic = sp
+    ? {
+        state: sp.state,
+        reason: sp.reason ?? null,
+        rowCount: sp.rowCount ?? null,
+        rowsWithSparse: sp.rowsWithSparse ?? null,
+      }
+    : null;
+
   let swapResult = null;
   try {
     await locks.withWorkspaceLock(
@@ -142,6 +156,7 @@ async function confirmImportClaimed({
                 sourceRandomId: staged.manifest.workspace.randomId,
                 syncedAt: new Date().toISOString(),
               },
+              sparseBuild: sparseSrc,
             },
           },
           { config: cfg }
@@ -169,6 +184,7 @@ async function confirmImportClaimed({
     docCount: staged.rows.docs.length,
     created,
     finalizePending,
+    sparse: sparsePublic,
   };
 }
 

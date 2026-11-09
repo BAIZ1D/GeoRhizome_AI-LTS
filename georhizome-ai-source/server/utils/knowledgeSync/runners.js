@@ -194,10 +194,12 @@ async function syncRunner({
     // (4) import: no cancel from here. Server-side recheck still applies.
     ctx.setPhase("import");
     confirmed = true;
-    return await dep(
+    const r = await dep(
       deps,
       "confirmImport"
     )({ previewId, userId, ...accessCtx, passphrase });
+    ctx.setPreview({ ...pv.result, sparse: r && r.sparse });
+    return r;
   } catch (e) {
     if (previewId && !confirmed)
       await dep(deps, "discardStaged")(previewId, { config: cfg }).catch(

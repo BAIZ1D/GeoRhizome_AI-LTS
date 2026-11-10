@@ -230,6 +230,20 @@ def wait_unload(emb: str, rer: str, max_s: float) -> bool:
     return wait_unload_all({"embedder": emb, "reranker": rer}, max_s)
 
 
+def read_rss_mb(ports: Dict[str, int]) -> Dict[str, Optional[float]]:
+    """One-shot per-listener RSS in MB (None if not listening/unreadable)."""
+    import psutil
+
+    out: Dict[str, Optional[float]] = {}
+    for name, port in ports.items():
+        pid = listener_pid(port)
+        try:
+            out[name] = psutil.Process(pid).memory_info().rss / 2**20 if pid else None
+        except psutil.Error:
+            out[name] = None
+    return out
+
+
 class Sampler(threading.Thread):
     def __init__(self, ports: Dict[str, int], interval: float = 2.0):
         super().__init__(daemon=True)
@@ -267,7 +281,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--node-log", default=None)
     ap.add_argument("--wait-unload-max", type=float, default=WAIT_UNLOAD_DEFAULT_S)
+    ap.add_argument(
+        "--idle-check", dest="idle_check", action="store_true", default=None,
+        help="after the run wait for unload and check RSS returns to baseline (default on for label new)",
+    )
+    ap.add_argument("--no-idle-check", dest="idle_check", action="store_false")
     args = ap.parse_args(argv)
+    if args.idle_check is None:
+        args.idle_check = args.label == "new"
 
     if args.label == "new" and not (args.node_log and os.path.exists(args.node_log)):
         print(
@@ -283,7 +304,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     emb = _cfg_url("embedding", DEFAULT_PORTS["embedder"])
     rer = _cfg_url("reranker", DEFAULT_PORTS["reranker"])
+    spr = _cfg_url("sparse", DEFAULT_PORTS["sparse"])
     ports = dict(DEFAULT_PORTS)
+    ports["sparse"] = int(spr.rsplit(":", 1)[1])
     ports["embedder"] = int(emb.rsplit(":", 1)[1])
     ports["reranker"] = int(rer.rsplit(":", 1)[1])
     try:
@@ -293,10 +316,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfgr = {}
     timeout_ms = float(cfgr.get("timeout_ms", 23000))
     cold_ms = float(cfgr.get("cold_timeout_ms", 60000))
+    try:
+        with open(os.path.join(REPO, "config", "app_config.json"), encoding="utf-8") as f:
+            cfgs = json.load(f)["sparse"]
+    except Exception:
+        cfgs = {}
+    sp_timeout_ms = float(cfgs.get("timeout_ms", 5000))
+    # Documented fallback 233000 ms (app_config.sparse.cold_timeout_ms default).
+    sp_cold_ms = float(cfgs.get("cold_timeout_ms", 233000))
+    unload_urls = {"embedder": emb, "reranker": rer, "sparse": spr}
 
-    if not wait_unload(emb, rer, args.wait_unload_max):
-        print("ABORT: embedder/reranker still loaded after wait; retry later.", file=sys.stderr)
+    if not wait_unload_all(unload_urls, args.wait_unload_max):
+        print("ABORT: embedder/reranker/sparse still loaded after wait; retry later.", file=sys.stderr)
         return 2
+
+    baseline_rss = read_rss_mb(ports)
 
     node_offset = 0
     if args.node_log and os.path.exists(args.node_log):
@@ -346,8 +380,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception:
         script_fail += 1
 
+    warm_sparse_ms: Optional[float] = None
+    try:
+        status, warm_sparse_ms = _post_json(
+            spr + "/v1/sparse/encode",
+            {"input": ["本規程は従業員の権利と義務を定める。"]},
+            sp_cold_ms / 1000.0 + 10,
+        )
+        if status != 200:
+            script_fail += 1
+    except Exception:
+        script_fail += 1
+
     cold: Optional[float] = None
     warm: List[float] = []
+    sparse_warm: List[float] = []
     url = rer + "/rerank"
     pre_health: Dict[str, Any] = {}
     try:
@@ -366,6 +413,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception:
             script_fail += 1
             continue
+        try:
+            s_status, s_ms = _post_json(
+                spr + "/v1/sparse/encode", {"input": q}, sp_timeout_ms / 1000.0 + 5
+            )
+            if s_status != 200 or s_ms > sp_timeout_ms:
+                script_fail += 1
+            else:
+                sparse_warm.append(s_ms)
+        except Exception:
+            script_fail += 1
         if is_cold:
             cold = ms
         elif i == 1:
@@ -388,6 +445,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         emb_health = _get_json(emb + "/health")
     except Exception:
         pass
+    sp_health: Dict[str, Any] = {}
+    try:
+        sp_health = _get_json(spr + "/health")
+    except Exception:
+        pass
+
+    after_rss: Optional[Dict[str, Optional[float]]] = None
+    rss_ok: Optional[bool] = None
+    rss_reasons: List[str] = []
+    idle_unloaded: Optional[bool] = None
+    if args.idle_check:
+        idle_unloaded = wait_unload_all(unload_urls, args.wait_unload_max)
+        after_rss = read_rss_mb(ports)
+        rss_ok, rss_reasons = rss_return_check(baseline_rss, after_rss, RSS_RETURN_TOLERANCE_MB)
+        if not idle_unloaded:
+            rss_ok = False
+            rss_reasons.append("services still loaded after wait budget")
 
     node_fb: Optional[int] = None
     if args.node_log and os.path.exists(args.node_log):
@@ -415,6 +489,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"- Warm-up ms: embed={warm_emb_ms} chat={warm_chat_ms}",
         f"- Embedder /health: dimension={emb_health.get('dimension')} "
         f"device={emb_health.get('device')} precision={emb_health.get('precision')}",
+        f"- Sparse /health: loaded={sp_health.get('loaded')} device={sp_health.get('device')} "
+        f"precision={sp_health.get('precision')} rss_mb={sp_health.get('rss_mb')}",
+        f"- Sparse warm-up ms: {warm_sparse_ms}",
         f"- Embedder selftest verdict: {json.dumps(emb_health.get('selftest'), ensure_ascii=False)}",
     ]
     if selftest and (
@@ -431,14 +508,33 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"- Swap growth MB: {summ['swap_growth_mb']}",
         f"- Cold rerank ms (first call, limit {cold_ms:.0f}): {cold}",
         f"- Warm rerank p95 ms (n={len(warm)}, limit {timeout_ms:.0f}): {p95(warm)}",
+        f"- Warm sparse p95 ms (n={len(sparse_warm)}, limit {sp_timeout_ms:.0f}): {p95(sparse_warm)}",
         f"- Script-side fallbacks (non-200/exception/over timeout): {script_fail}",
         f"- Node-log fallbacks: {node_fb if node_fb is not None else 'node-side fallbacks not measured'}",
         f"- Total fallbacks: {total_fb}",
     ]
+    lines.append(f"- Wait-unload budget s: {args.wait_unload_max:.0f}")
+    if after_rss is not None:
+        lines += [
+            "",
+            f"RSS return check (tolerance {RSS_RETURN_TOLERANCE_MB} MB above baseline; "
+            f"all unloaded: {idle_unloaded}):",
+            "",
+            "| Service | Baseline RSS MB | After-idle RSS MB |",
+            "|---|---|---|",
+        ]
+        for k in sorted(baseline_rss):
+            b, a = baseline_rss[k], after_rss.get(k)
+            lines.append(
+                f"| {k} | {'-' if b is None else f'{b:.0f}'} | {'-' if a is None else f'{a:.0f}'} |"
+            )
+        if rss_reasons:
+            lines.append(f"- RSS return failures: {'; '.join(rss_reasons)}")
     if args.label == "new":
         growth = summ["swap_growth_mb"]
         verdict, reasons = gate_verdict(
-            args.label, node_fb, total_fb, growth, emb_health.get("selftest")
+            args.label, node_fb, total_fb, growth, emb_health.get("selftest"),
+            rss_return_ok=rss_ok,
         )
         lines.append(
             f"\nGate verdict: {verdict} (swap growth {growth} MB, fallbacks {total_fb})"

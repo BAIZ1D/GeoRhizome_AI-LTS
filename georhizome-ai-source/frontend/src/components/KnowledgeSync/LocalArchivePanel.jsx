@@ -4,6 +4,9 @@ import { CheckCircle, Warning } from "@phosphor-icons/react";
 import KnowledgeSyncModel from "@/models/knowledgeSync";
 import { formatKsError } from "@/utils/knowledgeSyncErrors";
 import { humanFileSize } from "@/utils/numbers";
+import SparseAdvisory, {
+  SparseResultAdvisory,
+} from "@/components/KnowledgeSync/SparseAdvisory";
 
 const BTN =
   "px-4 py-2 rounded-lg text-sm font-semibold text-white bg-theme-button-primary disabled:opacity-50 disabled:cursor-not-allowed";
@@ -22,6 +25,8 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+  const [exportSparse, setExportSparse] = useState(null);
   // Passphrase lives in component state only (never storage/URL/console).
   const [passphrase, setPassphrase] = useState("");
   const [allowUnsynced, setAllowUnsynced] = useState(false);
@@ -46,11 +51,13 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
     setExporting(true);
     setError(null);
     setDone(false);
+    setExportSparse(null);
     const res = await KnowledgeSyncModel.exportArchive(slug);
     setExporting(false);
     if (!res.ok) return showError(res.error);
     const a = res.data?.archive || {};
     setExported(a);
+    setExportSparse(res.data?.sparse || null);
     if (a.name) setArchiveName(a.name);
   }
 
@@ -58,6 +65,7 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
     const name = archiveName.trim();
     setError(null);
     setDone(false);
+    setImportResult(null);
     if (!name || name.includes("/") || name.includes("\\")) {
       setError(t("knowledgeSync.localArchive.invalidName"));
       return;
@@ -83,6 +91,7 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
     setPreview(null);
     setPassphrase("");
     setAllowUnsynced(false);
+    setImportResult(res.data || null);
     setDone(true);
     onImported?.();
   }
@@ -144,6 +153,18 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
                 version: exported.versionId,
                 size: humanFileSize(exported.bytes),
               })}
+            </p>
+          )}
+          {exported && exportSparse?.state === "ready" && (
+            <p className="text-xs font-normal text-white">
+              {t("knowledgeSync.sparse.exportIncluded", {
+                rowCount: exportSparse.rowCount,
+              })}
+            </p>
+          )}
+          {exported && exportSparse?.state === "needs_rebuild" && (
+            <p className="text-xs font-normal text-white">
+              {t("knowledgeSync.sparse.exportNeedsRebuild")}
             </p>
           )}
         </div>
@@ -209,7 +230,7 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
       </div>
 
       {preview && (
-        <div className="rounded-lg border border-theme-border p-3 flex flex-col gap-y-2 text-sm text-white">
+        <div className="rounded-lg border border-theme-border p-4 flex flex-col gap-y-2 text-sm text-white">
           <h4 className="font-semibold">
             {t("knowledgeSync.localArchive.previewTitle")}
           </h4>
@@ -236,6 +257,7 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
                 : t("knowledgeSync.localArchive.previewCompatible")}
             </span>
           </p>
+          <SparseAdvisory mode="preview" sparse={preview.sparse} />
           {needsUnsynced && (
             <div className="flex flex-col gap-y-2">
               <p id="ks-unsynced-warning" className="text-xs text-red-400">
@@ -301,6 +323,12 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
         <p className="text-xs text-green-400">
           {t("knowledgeSync.localArchive.importDone")}
         </p>
+      )}
+      {done && importResult?.sparse && (
+        <SparseResultAdvisory
+          sparse={importResult.sparse}
+          slug={importResult.slug}
+        />
       )}
       {error && (
         <p role="alert" className="text-xs text-red-400">

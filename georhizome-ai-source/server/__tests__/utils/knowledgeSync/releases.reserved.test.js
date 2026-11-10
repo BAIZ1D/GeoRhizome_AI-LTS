@@ -85,9 +85,9 @@ test("every tag reserved -> KS_E_TAG_RESERVED after max_bumps+1 attempts, nothin
   );
   expect(drafts.length).toBe(h.cfg.tag_reserved_max_bumps + 1);
   expect(await catalogOf()).toEqual(before);
-  expect(
-    h.mem.releases.filter((x) => !x.draft).map((x) => x.tag_name)
-  ).toEqual(publishedBefore);
+  expect(h.mem.releases.filter((x) => !x.draft).map((x) => x.tag_name)).toEqual(
+    publishedBefore
+  );
   expect(stagingLeftovers()).toEqual([]);
   expect(locks.heldCount()).toBe(0);
 });

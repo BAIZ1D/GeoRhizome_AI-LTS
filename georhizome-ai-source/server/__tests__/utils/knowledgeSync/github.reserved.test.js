@@ -75,7 +75,9 @@ function mockGithub({ onPost, onPatch } = {}) {
 }
 
 test("reserved 422 on POST releases -> KS_E_TAG_RESERVED", async () => {
-  const { client } = mockGithub({ onPost: () => json(422, envelope(RESERVED)) });
+  const { client } = mockGithub({
+    onPost: () => json(422, envelope(RESERVED)),
+  });
   await expect(
     client.createDraftRelease({ tag: "ks-3f43babd-v1" })
   ).rejects.toMatchObject({ code: "KS_E_TAG_RESERVED" });
@@ -122,7 +124,9 @@ test("non-2xx logs status + message, never the PAT", async () => {
 });
 
 test("reserved 422 is logged with status and GitHub message", async () => {
-  const { client } = mockGithub({ onPost: () => json(422, envelope(RESERVED)) });
+  const { client } = mockGithub({
+    onPost: () => json(422, envelope(RESERVED)),
+  });
   await expect(client.createDraftRelease({ tag: "t" })).rejects.toBeTruthy();
   const logged = JSON.stringify(warn.mock.calls);
   expect(logged).toContain("422");

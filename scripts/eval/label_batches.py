@@ -208,8 +208,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif a.cmd == "status":
             st = _load(_status_path(ev))
             for p in glob.glob(os.path.join(ev, "label_batches", "labels-*.json")):
-                n = re.search(r"labels-(\d+)\.json$", p).group(1)
-                if n in st:
+                m = re.search(r"labels-(\d+)\.json$", p)
+                if m and m.group(1) in st:
+                    n = m.group(1)
                     st[n] = "done"
             _write(_status_path(ev), st)
             pend = [b for b, s in st.items() if s != "done"]
@@ -220,7 +221,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             batches = _load_batches(ev)
             lf = {}
             for p in glob.glob(os.path.join(ev, "label_batches", "labels-*.json")):
-                lf[re.search(r"labels-(\d+)\.json$", p).group(1)] = _load(p)
+                m = re.search(r"labels-(\d+)\.json$", p)
+                if m:
+                    lf[m.group(1)] = _load(p)
             r = merge(batches, lf, _queries(qpath))
             _write(os.path.join(ev, "labels.draft.json"), r["labels"])
             _write(os.path.join(ev, "dropped.json"), r["dropped"])

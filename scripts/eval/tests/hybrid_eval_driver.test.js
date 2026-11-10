@@ -408,3 +408,40 @@ test("loadChunkMap reads exporter format {chunk_key: {lancedb_id}}", () => {
   const m = drv.loadChunkMap({ fs }, dir);
   assert.strictEqual(m.get("uuid-1"), "a:b:0");
 });
+
+test("preflight --prefreeze skips frozen verify", async () => {
+  const dir = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), "t-")),
+    "eval-data",
+  );
+  fs.mkdirSync(dir);
+  const cfgDir = path.join(dir, "cfg");
+  fs.mkdirSync(cfgDir);
+  fs.writeFileSync(
+    path.join(cfgDir, "app_config.json"),
+    JSON.stringify({
+      reranker: { base_url: "http://x/rerank", final_top_k: 10 },
+      sparse: { enabled: false },
+      hybrid: { rrf_k: 60, dense_top_n: 50, sparse_top_n: 50 },
+    }),
+  );
+  let called = false;
+  const deps = {
+    fs,
+    nodeVersion: "v18.18.0",
+    fetch: async () => {
+      throw new Error("down");
+    },
+    rerankerClient: { resolveWideCount: () => 15 },
+    verifyFrozen: async () => {
+      called = true;
+      return { ok: false, message: "none" };
+    },
+  };
+  const m = await drv.preflight(
+    { evalDir: dir, configDir: cfgDir, prefreeze: true },
+    deps,
+  );
+  assert.strictEqual(called, false);
+  assert.strictEqual(m.frozen_verified, "prefreeze");
+});

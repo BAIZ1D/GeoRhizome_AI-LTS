@@ -196,14 +196,18 @@ async function preflight(args, deps) {
       3,
     );
 
-  const verify = deps.verifyFrozen
-    ? await deps.verifyFrozen(args, evalDir)
-    : null;
+  // --prefreeze: labeling/pooling pass before any frozen set exists (15-06)
+  const prefreeze = args.prefreeze === true;
+  const verify =
+    deps.verifyFrozen && !prefreeze
+      ? await deps.verifyFrozen(args, evalDir)
+      : null;
   if (verify && verify.ok === false)
     throw new ExitError(`frozen set verify failed: ${verify.message}`, 4);
 
   const manifest = {
     decisional: isDecisional(deps.nodeVersion),
+    frozen_verified: prefreeze ? "prefreeze" : verify ? verify.ok : null,
     node_version: deps.nodeVersion,
     config_sha256: pinned.sha256,
     pool_size: s.poolSize,

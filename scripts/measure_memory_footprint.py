@@ -70,6 +70,31 @@ def listener_pid(port: int) -> Optional[int]:
                 return c.pid
     except (psutil.AccessDenied, OSError):
         pass
+    return _listener_pid_lsof(port)
+
+
+def _listener_pid_lsof(port: int) -> Optional[int]:
+    """Fallback when psutil.net_connections is denied (macOS non-root).
+
+    LISTEN-state only, so clients connected to the port are never returned.
+    """
+    from core.platform_compat import IS_WINDOWS, which_tool
+
+    tool = None if IS_WINDOWS else which_tool("lsof")
+    if not tool:
+        return None
+    try:
+        out = subprocess.run(
+            [tool, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for tok in (out or "").split():
+        if tok.isdigit():
+            return int(tok)
     return None
 
 

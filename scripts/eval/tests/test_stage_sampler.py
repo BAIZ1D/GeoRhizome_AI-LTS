@@ -41,3 +41,28 @@ def test_refuses_non_eval_data_out(tmp_path):
     rc = ss.main(["--name", "z", "--out", str(tmp_path / "s.json"), "--", sys.executable, "-c", "pass"])
     assert rc == 2
     assert not (tmp_path / "s.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="lsof fallback is POSIX only")
+def test_listener_pid_real_listener_without_net_connections(monkeypatch):
+    """psutil.net_connections is AccessDenied on macOS non-root: lsof fallback must find the LISTEN pid."""
+    import socket
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("mmf_real", ss._MEM_PATH)
+    mem = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mem)
+    import psutil
+
+    def denied(*a, **k):
+        raise psutil.AccessDenied(pid=0)
+
+    monkeypatch.setattr(psutil, "net_connections", denied)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    try:
+        assert mem.listener_pid(s.getsockname()[1]) == os.getpid()
+    finally:
+        s.close()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import os
 
 _p = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "measure_memory_footprint.py")
@@ -102,3 +103,69 @@ def test_main_new_without_node_log_aborts(monkeypatch, capsys):
 
 def test_default_ports_include_sparse():
     assert m.DEFAULT_PORTS["sparse"] == 8004
+
+
+def test_rss_return_pass_and_over():
+    ok, r = m.rss_return_check({"chat": 500.0}, {"chat": 600.0}, 150)
+    assert ok and r == []
+    ok, r = m.rss_return_check({"chat": 500.0}, {"chat": 651.0}, 150)
+    assert not ok and "chat" in r[0]
+
+
+def test_rss_return_none_handling():
+    ok, r = m.rss_return_check({"sparse": None}, {"sparse": 900.0}, 150)
+    assert ok
+    ok, r = m.rss_return_check({"sparse": 300.0}, {"sparse": None}, 150)
+    assert not ok and "unknown" in r[0]
+
+
+def test_gate_rss_return_false_fails():
+    v, r = m.gate_verdict("new", 0, 0, 10.0, {"passed": True}, rss_return_ok=False)
+    assert v == "FAIL" and any("rss" in x for x in r)
+    v, _ = m.gate_verdict("new", 0, 0, 10.0, {"passed": True}, rss_return_ok=True)
+    assert v == "PASS"
+
+
+def test_wait_unload_all_sparse_loaded_then_unloaded(monkeypatch):
+    seq = iter([True, False])
+    state = {"sparse": True}
+
+    def fake(url, timeout=5.0):
+        if url.endswith(":8004/health"):
+            state["sparse"] = next(seq)
+            return {"loaded": state["sparse"]}
+        if ":8001" in url:
+            return {"state": "unloaded"}
+        return {"loaded": False}
+
+    monkeypatch.setattr(m, "_get_json", fake)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    urls = {
+        "embedder": "http://127.0.0.1:8000",
+        "reranker": "http://127.0.0.1:8001",
+        "sparse": "http://127.0.0.1:8004",
+    }
+    assert m.wait_unload_all(urls, 60) is True
+
+
+def test_wait_unload_all_timeout_when_loaded(monkeypatch):
+    monkeypatch.setattr(m, "_get_json", lambda u, timeout=5.0: {"loaded": True})
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    assert m.wait_unload_all({"sparse": "http://127.0.0.1:8004"}, 0) is False
+
+
+def test_wait_unload_all_unreachable_needs_listener_gone(monkeypatch):
+    def boom(u, timeout=5.0):
+        raise OSError("down")
+
+    monkeypatch.setattr(m, "_get_json", boom)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    monkeypatch.setattr(m, "listener_pid", lambda p: 123)
+    assert m.wait_unload_all({"sparse": "http://127.0.0.1:8004"}, 0) is False
+    monkeypatch.setattr(m, "listener_pid", lambda p: None)
+    assert m.wait_unload_all({"sparse": "http://127.0.0.1:8004"}, 0) is True
+
+
+def test_listener_pid_no_lsof_and_default_out():
+    assert "lsof" not in inspect.getsource(m.listener_pid)
+    assert m.DEFAULT_OUT.endswith(os.path.join("docs", "eval", "15-MEM08-MEASUREMENT.md"))

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle, Warning } from "@phosphor-icons/react";
 import useSparseStatus, { errorKeyFor } from "@/hooks/useSparseStatus";
@@ -95,9 +95,27 @@ export default function SparseAdvisory({
  * never fetch sparse status eagerly.
  */
 export function SparseResultAdvisory({ sparse, slug }) {
+  const { t } = useTranslation();
   const status = useSparseStatus(slug);
-  if (sparse?.state !== "needs_rebuild") return null;
   const jobState = status.job?.state;
+  const [sawRunning, setSawRunning] = useState(false);
+  useEffect(() => {
+    if (jobState === "running") setSawRunning(true);
+  }, [jobState]);
+  if (sparse?.state !== "needs_rebuild") return null;
+  const completed = sawRunning && jobState === "completed";
+  if (completed) {
+    return (
+      <p
+        role="status"
+        aria-live="polite"
+        className="flex items-center gap-x-2 text-sm text-white"
+      >
+        <CheckCircle size={16} weight="fill" className="text-green-400" />
+        <span>{t("sparseIndex.rebuild.success")}</span>
+      </p>
+    );
+  }
   return (
     <SparseAdvisory
       mode="result"

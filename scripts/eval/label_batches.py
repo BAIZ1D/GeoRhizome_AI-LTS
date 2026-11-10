@@ -53,8 +53,13 @@ def _write(path: str, obj: Any) -> None:
     os.replace(tmp, path)
 
 
+_META_RE = re.compile(r"^\s*<document_metadata>.*?</document_metadata>\s*", re.S)
+
+
 def excerpt(text: str) -> str:
-    return unicodedata.normalize("NFC", text or "")[:EXCERPT_CHARS]
+    """First EXCERPT_CHARS of the NFC chunk body; the shared ingest metadata
+    header carries no relevance signal and is stripped first."""
+    return _META_RE.sub("", unicodedata.normalize("NFC", text or ""), count=1)[:EXCERPT_CHARS]
 
 
 def est_tokens(ex: str) -> float:

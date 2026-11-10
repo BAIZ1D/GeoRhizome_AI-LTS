@@ -273,9 +273,7 @@ class LanceDb extends VectorDatabase {
         }));
         evalOpts.capture.reason = "ok";
       }
-      ranked
-        .slice(0, finalLimit)
-        .forEach(({ row, score }) => push(row, score));
+      ranked.slice(0, finalLimit).forEach(({ row, score }) => push(row, score));
       result.rerankUsed = true;
       return result;
     }
@@ -466,9 +464,7 @@ class LanceDb extends VectorDatabase {
         evalOpts.capture.path = PATHS.HYBRID_RERANK;
         evalOpts.capture.reason = REASONS.OK;
       }
-      ranked
-        .slice(0, finalLimit)
-        .forEach(({ c, score }) => push(c.row, score));
+      ranked.slice(0, finalLimit).forEach(({ c, score }) => push(c.row, score));
       return {
         result,
         retrievalPath: PATHS.HYBRID_RERANK,

@@ -167,7 +167,8 @@ def test_wait_unload_all_unreachable_needs_listener_gone(monkeypatch):
 
 
 def test_listener_pid_no_lsof_and_default_out():
-    assert "lsof" not in inspect.getsource(m.listener_pid)
+    assert "lsof" not in inspect.getsource(m)
+    assert "listening_pid" in inspect.getsource(m.listener_pid)
     assert m.DEFAULT_OUT.endswith(os.path.join("docs", "eval", "15-MEM08-MEASUREMENT.md"))
 
 

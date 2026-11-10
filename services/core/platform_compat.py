@@ -328,6 +328,32 @@ def which_tool(name: str) -> Optional[str]:
     return None
 
 
+def listening_pid(port: int) -> Optional[int]:
+    """First PID in TCP LISTEN state on ``port`` (POSIX lsof, guarded).
+
+    Returns None on Windows, when lsof is missing, or on any error.
+    LISTEN-only, so connected clients are never returned.
+    """
+    if IS_WINDOWS:
+        return None
+    tool = which_tool("lsof")
+    if not tool:
+        return None
+    try:
+        out = subprocess.run(
+            [tool, "-nP", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-t"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    for tok in (out or "").split():
+        if tok.isdigit():
+            return int(tok)
+    return None
+
+
 def run_script_argv(script_path) -> List[str]:
     """argv to execute a shell *script file*.
 

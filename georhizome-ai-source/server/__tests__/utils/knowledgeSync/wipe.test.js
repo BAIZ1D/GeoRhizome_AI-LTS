@@ -21,6 +21,7 @@ jest.mock(
 
 const memdb = require("../../../__testhelpers__/memdb");
 const marker = require("../../../utils/knowledgeSync/marker");
+const sparseBuild = require("../../../utils/knowledgeSync/sparseBuild");
 const locks = require("../../../utils/knowledgeSync/locks");
 const paths = require("../../../utils/knowledgeSync/paths");
 const { wipeWorkspace } = require("../../../utils/knowledgeSync/wipe");
@@ -101,4 +102,19 @@ test("unknown workspace gives KS_E_NOT_FOUND", async () => {
   await expect(wipeWorkspace({ slug: "nope" })).rejects.toMatchObject({
     code: "KS_E_NOT_FOUND",
   });
+});
+
+test("wipe removes the sparse build record", async () => {
+  await memdb.db.$transaction((tx) =>
+    sparseBuild.writeBuild(tx, SLUG, {
+      modelId: "m",
+      revision: "r",
+      vocabSize: 10,
+      state: "ready",
+    })
+  );
+  expect(await sparseBuild.readBuild(SLUG)).not.toBeNull();
+  await wipeWorkspace({ slug: SLUG, userId: 1, multiUser: false });
+  expect(memdb.state.settings.has(sparseBuild.buildLabel(SLUG))).toBe(false);
+  expect(await sparseBuild.readBuild(SLUG)).toBeNull();
 });

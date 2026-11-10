@@ -46,7 +46,14 @@ jest.mock("../../../models/systemSettings", () => ({
   },
 }));
 
+const mockSparseCfg = { modelName: "m", revision: "r1" };
+jest.mock("../../../utils/sparse/config", () => ({
+  loadSparseConfig: () => mockSparseCfg,
+}));
+
 const lancedb = require("@lancedb/lancedb");
+const { makeArchiveKit } = require("../../__testhelpers__/sparseArchive");
+const sparseBuild = require("../../../utils/knowledgeSync/sparseBuild");
 const memdb = require("../../../__testhelpers__/memdb");
 const {
   PW,
@@ -340,4 +347,63 @@ test("WR-06: never-synced matched workspace with docs refused without override",
     config,
   });
   expect(r).toMatchObject({ slug: "ws1", created: false });
+});
+
+describe("sparse result and build record", () => {
+  const kit = () => makeArchiveKit({ config, PW, N: 25 });
+  const hasCols = async (slug) => {
+    const t = await (
+      await lancedb.connect(paths.lancedbRoot())
+    ).openTable(slug);
+    return (await t.schema()).fields.some((f) => f.name === "sparse_idx");
+  };
+  const go = async (name, opts) => {
+    mockWsList = [];
+    process.env.EMBEDDING_MODEL_PREF = "e";
+    process.env.EMBEDDING_DIMENSION = "2";
+    fs.mkdirSync(paths.exportsDir({ config }), { recursive: true });
+    await kit().buildArchive(name, opts);
+    const p = await preview.previewImport({
+      archiveName: name,
+      passphrase: PW,
+      userId: 7,
+      config,
+    });
+    return confirmImport({
+      previewId: p.previewId,
+      userId: 7,
+      passphrase: PW,
+      config,
+    });
+  };
+
+  test("ready archive: sparse returned (no build/digest), record written", async () => {
+    const r = await go("ready.grks");
+    expect(r.sparse).toEqual({
+      state: "ready",
+      reason: null,
+      rowCount: 25,
+      rowsWithSparse: 25,
+    });
+    expect(JSON.stringify(r)).not.toMatch(/digest|"build"/);
+    const rec = await sparseBuild.readBuild(r.slug);
+    expect(rec).toMatchObject({
+      modelId: "m",
+      revision: "r1",
+      vocabSize: 1000,
+      state: "ready",
+    });
+    expect(await hasCols(r.slug)).toBe(true);
+  });
+
+  test("needs_rebuild archive: sparse returned, no record, columns stripped", async () => {
+    const r = await go("mm.grks", { sparse: { modelId: "other" } });
+    expect(r.sparse).toMatchObject({
+      state: "needs_rebuild",
+      reason: "build_mismatch",
+    });
+    expect(r.sparse).not.toHaveProperty("build");
+    expect(await sparseBuild.readBuild(r.slug)).toBeNull();
+    expect(await hasCols(r.slug)).toBe(false);
+  });
 });

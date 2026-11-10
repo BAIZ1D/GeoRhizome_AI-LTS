@@ -303,3 +303,18 @@ test("verify-phase KS_E_SPARSE_INTEGRITY throws before import", async () => {
   expect(d.confirmImport).not.toHaveBeenCalled();
   expect(exportsLeft()).toEqual([]);
 });
+
+test("final preview carries sparse from confirmImport; needs_rebuild keeps success", async () => {
+  const sp = {
+    state: "needs_rebuild",
+    reason: "build_mismatch",
+    rowCount: 5,
+    rowsWithSparse: 5,
+  };
+  d.confirmImport = jest.fn(async () => ({ slug: "ws1", sparse: sp }));
+  const r = await run();
+  expect(r).toMatchObject({ slug: "ws1" });
+  const last = ctx.setPreview.mock.calls.at(-1)[0];
+  expect(last.sparse).toEqual(sp);
+  expect(last.versionId).toBe(previewResult.versionId);
+});

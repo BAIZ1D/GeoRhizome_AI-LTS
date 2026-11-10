@@ -56,8 +56,8 @@ async function rollbackWorkspace({
         await fs.promises.readFile(path.join(bk, "sparse_build.json"), "utf-8")
       );
       const rec = require("./sparseBuild").sanitize(raw);
-      // Only a well-formed "ready" record is trusted; anything else -> no record.
-      oldBuild = rec && rec.state !== "unknown" ? rec : null;
+      // sanitize() downgrades malformed records to "unknown", never "ready".
+      oldBuild = rec || null;
     } catch {
       oldBuild = null;
     }

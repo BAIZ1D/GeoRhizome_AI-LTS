@@ -120,6 +120,7 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
     !!preview && (compat?.ok === false || blockingOther.length > 0);
   const localOnly = preview?.localOnlyDocs || [];
   const firstCode = reasons[0]?.code || blockingOther[0];
+  const sizeVal = preview?.archiveBytes ?? preview?.sizeBytes;
 
   return (
     <div className="rounded-lg border border-theme-border p-4 flex flex-col gap-y-4">
@@ -234,17 +235,23 @@ export default function LocalArchivePanel({ slug, admin, onImported }) {
           <h4 className="font-semibold">
             {t("knowledgeSync.localArchive.previewTitle")}
           </h4>
-          <p>
-            {t("knowledgeSync.localArchive.previewVersion")}:{" "}
-            {preview.versionId}
-          </p>
-          <p>
-            {t("knowledgeSync.localArchive.previewDocs")}: {preview.docCount}
-          </p>
-          <p>
-            {t("knowledgeSync.localArchive.previewSize")}:{" "}
-            {humanFileSize(preview.archiveBytes ?? preview.sizeBytes)}
-          </p>
+          {Number.isFinite(preview.versionId) && (
+            <p>
+              {t("knowledgeSync.localArchive.previewVersion")}:{" "}
+              {preview.versionId}
+            </p>
+          )}
+          {Number.isFinite(preview.docCount) && (
+            <p>
+              {t("knowledgeSync.localArchive.previewDocs")}: {preview.docCount}
+            </p>
+          )}
+          {Number.isFinite(sizeVal) && (
+            <p>
+              {t("knowledgeSync.localArchive.previewSize")}:{" "}
+              {humanFileSize(sizeVal)}
+            </p>
+          )}
           <p className="flex items-center gap-x-2">
             {blocked ? (
               <Warning size={16} weight="fill" className="text-red-400" />

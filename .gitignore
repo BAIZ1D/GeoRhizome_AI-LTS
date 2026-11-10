@@ -14,3 +14,7 @@ georhizome-ai-source/server/storage/
 georhizome-ai-source/server/storage/comkey
 /ex/
 /sdist.tar.gz
+
+# eval data (queries, labels, doc text): never commit
+.planning/phases/15-eval-8-gb-acceptance/eval-data/
+**/eval-data/

@@ -33,7 +33,7 @@ await (async () => {
   const lancedb = req("@lancedb/lancedb");
   const db = await lancedb.connect(lancedbDir);
   const tbl = await db.openTable(slug);
-  const rows = await tbl.query().toArray();
+  const rows = await tbl.query().limit(1000000).toArray();
   const cols = (await tbl.schema()).fields.map((f) => f.name);
   const hasSparse = cols.includes("sparse_idx") && cols.includes("sparse_val");
   const items = rows.map((r, i) => {

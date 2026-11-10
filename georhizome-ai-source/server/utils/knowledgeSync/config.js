@@ -57,6 +57,8 @@ const DEFAULTS = Object.freeze({
   release_list_per_page: 100,
   max_redirect_hops: 5,
   catalog_max_probe: 20,
+  /** Max version/catalog-seq bumps when GitHub reserves a tag (gap 14-1). */
+  tag_reserved_max_bumps: 5,
   /** Catalog release tag prefix (only source of the prefix). */
   catalog_tag_prefix: "ks-catalog-",
 });
@@ -225,6 +227,12 @@ function getKnowledgeSyncConfig({ configPath } = {}) {
       ks,
       "catalog_max_probe",
       D.catalog_max_probe,
+      posInt
+    ),
+    tag_reserved_max_bumps: pick(
+      ks,
+      "tag_reserved_max_bumps",
+      D.tag_reserved_max_bumps,
       posInt
     ),
     catalog_tag_prefix: pick(

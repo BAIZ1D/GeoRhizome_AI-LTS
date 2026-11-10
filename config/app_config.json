@@ -130,6 +130,7 @@
     "release_list_per_page": 100,
     "max_redirect_hops": 5,
     "catalog_max_probe": 20,
+    "tag_reserved_max_bumps": 5,
     "catalog_tag_prefix": "ks-catalog-"
   },
   "sparse": {

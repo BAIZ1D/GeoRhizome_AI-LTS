@@ -4,7 +4,7 @@ const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
 const { getKnowledgeSyncConfig } = require("./config");
 const { KnowledgeSyncError } = require("./errors");
-const { redact, registerSecret } = require("./redact");
+const { redact, registerSecret, safeLog } = require("./redact");
 const { sha256File } = require("./util");
 const { PART_RE } = require("./publicIndex");
 const { withRetry } = require("./transport");
@@ -29,6 +29,57 @@ function httpError(res) {
   e.status = res.status;
   e.headers = res.headers;
   return e;
+}
+
+// Best-effort body read: GitHub puts 422 detail in errors[].message.
+async function readGhMessage(res) {
+  let raw = "";
+  try {
+    raw = String(await res.text()).slice(0, 300);
+  } catch {
+    return "";
+  }
+  try {
+    const j = JSON.parse(raw);
+    const bits = [];
+    if (j && typeof j.message === "string") bits.push(j.message);
+    if (j && Array.isArray(j.errors))
+      for (const x of j.errors) {
+        if (typeof x === "string") bits.push(x);
+        else if (x && typeof x.message === "string") bits.push(x.message);
+      }
+    return redact(bits.join("; ") || raw);
+  } catch {
+    return redact(raw);
+  }
+}
+
+async function httpErrorWithBody(res) {
+  const e = httpError(res);
+  e.ghMessage = await readGhMessage(res);
+  return e;
+}
+
+const RESERVED_RE =
+  /immutable release|creations? (being )?restricted|tag_name was used/i;
+function isReservedTagError(e) {
+  return !!(e && e.status === 422 && RESERVED_RE.test(String(e.ghMessage)));
+}
+
+function logGhFailure(method, url, e) {
+  if (!e || typeof e.status !== "number") return;
+  let p = String(url);
+  try {
+    p = new URL(url).pathname;
+  } catch {
+    p = p.split("?")[0];
+  }
+  safeLog("warn", "GitHub request failed", {
+    method,
+    path: p,
+    status: e.status,
+    message: e.ghMessage || "",
+  });
 }
 
 // Maps raw failures to client-safe KnowledgeSyncError (never leaks token).
@@ -354,7 +405,20 @@ function createGithubClient({ getToken, config, fetchImpl, sleep, net } = {}) {
           });
           if (okStatuses.includes(res.status))
             return { status: res.status, data: null };
-          if (!res.ok) throw httpError(res);
+          if (!res.ok) {
+            const e = await httpErrorWithBody(res);
+            if (
+              isReservedTagError(e) &&
+              ((method === "POST" && /\/releases$/.test(pathname)) ||
+                (method === "PATCH" && /\/releases\/\d+$/.test(pathname)))
+            ) {
+              logGhFailure(method, `${apiBase}${pathname}`, e);
+              throw new KnowledgeSyncError("KS_E_TAG_RESERVED", {
+                phase: "publish",
+              });
+            }
+            throw e;
+          }
           const text = res.status === 204 ? "" : await res.text();
           return { status: res.status, data: text ? JSON.parse(text) : null };
         } finally {
@@ -362,6 +426,7 @@ function createGithubClient({ getToken, config, fetchImpl, sleep, net } = {}) {
         }
       }, retryOf(signal));
     } catch (e) {
+      logGhFailure(method, `${apiBase}${pathname}`, e);
       throw mapErr(e);
     }
   }
@@ -464,7 +529,7 @@ function createGithubClient({ getToken, config, fetchImpl, sleep, net } = {}) {
           body: Readable.toWeb(rs),
         }
       );
-      if (!res.ok) throw httpError(res);
+      if (!res.ok) throw await httpErrorWithBody(res);
       return JSON.parse(await res.text());
     };
     try {
@@ -482,6 +547,7 @@ function createGithubClient({ getToken, config, fetchImpl, sleep, net } = {}) {
         }
       }, retryOf(signal));
     } catch (e) {
+      logGhFailure("POST", `${uploadBase}/repos/${repo}/releases/assets`, e);
       throw mapErr(e);
     }
   }
@@ -498,12 +564,31 @@ function createGithubClient({ getToken, config, fetchImpl, sleep, net } = {}) {
       const n = Number(String(r.tag_name).slice(prefix.length));
       if (Number.isInteger(n) && n > max) max = n;
     }
-    const seq = max + 1;
-    const tag = prefix + pad4(seq);
-    const rel = await createDraftRelease({ tag, name: tag }, { signal });
-    await uploadAsset(rel.id, CATALOG_ASSET, catalogPath, { signal });
-    await publishRelease(rel.id, { signal });
-    return { tag, seq };
+    let seq = max + 1;
+    for (let bumps = 0; ; bumps++) {
+      const tag = prefix + pad4(seq);
+      let rel = null;
+      try {
+        rel = await createDraftRelease({ tag, name: tag }, { signal });
+        await uploadAsset(rel.id, CATALOG_ASSET, catalogPath, { signal });
+        await publishRelease(rel.id, { signal });
+        return { tag, seq };
+      } catch (e) {
+        if (!e || e.code !== "KS_E_TAG_RESERVED") throw e;
+        try {
+          if (rel) await deleteRelease(rel.id, { signal });
+          await deleteTag(tag, { signal });
+        } catch {
+          safeLog("warn", "reserved tag cleanup failed", { tag });
+        }
+        if (bumps >= cfg.tag_reserved_max_bumps) throw e;
+        safeLog("warn", "catalog tag reserved, bumping", {
+          tag,
+          next: seq + 1,
+        });
+        seq += 1;
+      }
+    }
   }
 
   // Prunes whole older catalog releases, never individual assets.
@@ -545,4 +630,5 @@ module.exports = {
   readCatalogSeqHint,
   writeCatalogSeqHint,
   ALLOWED_HOSTS,
+  isReservedTagError,
 };

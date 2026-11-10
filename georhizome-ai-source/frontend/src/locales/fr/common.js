@@ -1839,6 +1839,8 @@ const TRANSLATIONS = {
       KS_E_ARCHIVE_EXISTS:
         "An archive with this version already exists; it was not overwritten.",
       KS_E_GITHUB: "GitHub request failed. Try again.",
+      KS_E_TAG_RESERVED:
+        "GitHub has reserved this release tag; a new version number could not be allocated.",
       KS_E_PART_HASH:
         "A downloaded part failed its integrity check. Retry the sync.",
       KS_E_CANCELLED: "Cancelled.",

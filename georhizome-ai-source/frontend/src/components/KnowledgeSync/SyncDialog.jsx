@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle, Warning } from "@phosphor-icons/react";
 import { formatKsError } from "@/utils/knowledgeSyncErrors";
+import SparseAdvisory, {
+  SparseResultAdvisory,
+} from "@/components/KnowledgeSync/SparseAdvisory";
 
 function formatSize(bytes) {
   if (!Number.isFinite(bytes)) return "-";
@@ -45,6 +48,8 @@ export default function SyncDialog({
   const disabled = !preview || blocked || confirming;
   const localOnly = preview?.localOnlyDocs || [];
   const firstCode = reasons[0]?.code || blocking[0];
+  const succeeded = job?.state === "succeeded";
+  const failed = job?.state === "failed";
 
   return (
     <div
@@ -96,6 +101,7 @@ export default function SyncDialog({
                 {formatKsError(t, { code: firstCode })}
               </p>
             )}
+            <SparseAdvisory mode="preview" sparse={preview.sparse} />
             {localOnly.length > 0 && (
               <details className="text-xs text-theme-text-secondary">
                 <summary>
@@ -124,26 +130,51 @@ export default function SyncDialog({
             {t("knowledgeSync.syncDialog.wipeLink")}
           </button>
         )}
-        <div className="flex justify-end gap-x-2 mt-6">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={confirming}
-            className="px-4 py-2 text-sm font-semibold text-theme-text-secondary hover:text-white"
-          >
-            {t("knowledgeSync.actions.cancel")}
-          </button>
-          <button
-            type="button"
-            aria-disabled={disabled ? "true" : "false"}
-            onClick={() => !disabled && onConfirm?.()}
-            className={`px-4 py-2 text-sm font-semibold text-white rounded-lg bg-theme-button-primary ${
-              disabled ? "opacity-50 cursor-not-allowed" : ""
-            }`}
-          >
-            {t("knowledgeSync.actions.confirmSync")}
-          </button>
-        </div>
+        {failed && job?.errorCode && (
+          <p role="alert" className="mt-4 text-xs text-red-400">
+            {formatKsError(t, { code: job.errorCode })}
+          </p>
+        )}
+        {succeeded && (
+          <div className="mt-4 flex flex-col gap-y-3">
+            <p className="text-xs text-green-400">
+              {t("knowledgeSync.localArchive.importDone")}
+            </p>
+            <SparseResultAdvisory sparse={preview?.sparse} slug={job?.slug} />
+          </div>
+        )}
+        {succeeded || failed ? (
+          <div className="flex justify-end gap-x-2 mt-6">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-sm font-semibold text-white rounded-lg bg-theme-button-primary"
+            >
+              {t("knowledgeSync.actions.close")}
+            </button>
+          </div>
+        ) : (
+          <div className="flex justify-end gap-x-2 mt-6">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={confirming}
+              className="px-4 py-2 text-sm font-semibold text-theme-text-secondary hover:text-white"
+            >
+              {t("knowledgeSync.actions.cancel")}
+            </button>
+            <button
+              type="button"
+              aria-disabled={disabled ? "true" : "false"}
+              onClick={() => !disabled && onConfirm?.()}
+              className={`px-4 py-2 text-sm font-semibold text-white rounded-lg bg-theme-button-primary ${
+                disabled ? "opacity-50 cursor-not-allowed" : ""
+              }`}
+            >
+              {t("knowledgeSync.actions.confirmSync")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

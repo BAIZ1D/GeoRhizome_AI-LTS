@@ -62,7 +62,6 @@ function Row({ row, configured, onChanged }) {
   const doConfirm = async () => {
     setConfirming(true);
     await confirm();
-    setDialog(false);
   };
 
   const backupVersion =

@@ -115,7 +115,6 @@ export default function KnowledgeSyncItem({ workspace, entry, configured }) {
             setConfirming(true);
             await confirm();
             setConfirming(false);
-            setDialog(false);
           }}
           onClose={async () => {
             setDialog(false);

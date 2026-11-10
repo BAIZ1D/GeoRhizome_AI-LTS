@@ -130,9 +130,9 @@ export default function SyncDialog({
             {t("knowledgeSync.syncDialog.wipeLink")}
           </button>
         )}
-        {failed && job?.errorCode && (
+        {failed && job?.error?.code && (
           <p role="alert" className="mt-4 text-xs text-red-400">
-            {formatKsError(t, { code: job.errorCode })}
+            {formatKsError(t, job.error)}
           </p>
         )}
         {succeeded && (

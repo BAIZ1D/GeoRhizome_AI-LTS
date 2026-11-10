@@ -109,7 +109,7 @@ def summarize(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
     start = swaps[0] if swaps else None
     end = swaps[-1] if swaps else None
     peak_swap = max(swaps) if swaps else None
-    growth = (peak_swap - start) if swaps else None
+    growth = (peak_swap - start) if (peak_swap is not None and start is not None) else None
     return {"peak_rss_mb": peak, "swap_start_mb": start, "swap_end_mb": end,
             "swap_peak_mb": peak_swap, "swap_growth_mb": growth}
 

@@ -154,3 +154,12 @@ def test_check_decision_sparse_off(tmp_path):
 def test_check_decision_non_decisional(tmp_path):
     r = _rep(tmp_path, "NON-DECISIONAL\n\ndefault_on: false")
     assert hm.main(["check-decision", "--report", r, "--config", _cfg(tmp_path, "a.json", False, False)]) != 0
+
+
+def test_render_report_avoids_plain_table_separator():
+    """Plain |---|---|--- appears in corpus markdown tables and trips leakcheck."""
+    s = hm.summarize_arm([], {})
+    text = hm.render_report({"dense": {**s, "arm": "dense"}}, {"ndcg@10": (0.0, -0.1, 0.1)},
+                            {"default_on": False, "reason": "r"}, {})
+    assert "|---|---|" not in text
+    assert "|:--|---:|" in text

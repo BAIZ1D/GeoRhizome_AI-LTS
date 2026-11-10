@@ -258,7 +258,7 @@ def render_report(
         "## Arms",
         "",
         "| arm | n | R@10 | R@30 | R@50 | nDCG@5 | nDCG@10 | MRR@10 | pool | judged@10 | p50 ms | p95 ms | fallback | peak RSS MB |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|:--|" + "---:|" * 13,  # aligned: plain |---|---| collides with corpus tables (leakcheck)
     ]
     for name in ARMS_ORDER:
         s = arms.get(name)
@@ -281,7 +281,7 @@ def render_report(
         f"## Paired deltas ({CANDIDATE_ARM} - {BASELINE_ARM})",
         "",
         "| metric | mean delta | CI low | CI high |",
-        "|---|---|---|---|",
+        "|:--|" + "---:|" * 3,
     ]
     for m, (mean, lo, hi) in deltas.items():
         L.append(f"| {m} | {mean:.4f} | {lo:.4f} | {hi:.4f} |")

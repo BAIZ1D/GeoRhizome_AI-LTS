@@ -350,7 +350,13 @@ function loadChunkMap(deps, evalDir) {
   const map = new Map();
   if (Array.isArray(raw))
     raw.forEach((c) => map.set(String(c.id), String(c.chunk_key)));
-  else Object.keys(raw).forEach((k) => map.set(String(k), String(raw[k])));
+  else
+    Object.keys(raw).forEach((k) => {
+      const v = raw[k];
+      // exporter format: {chunk_key: {text, lancedb_id, has_sparse}}
+      if (v && typeof v === "object") map.set(String(v.lancedb_id), String(k));
+      else map.set(String(k), String(v));
+    });
   return map;
 }
 
@@ -645,6 +651,7 @@ async function main(argv, depsIn) {
 module.exports = {
   POOL_DEPTH,
   ARMS,
+  loadChunkMap,
   ExitError,
   parseArgs,
   requireEvalDir,

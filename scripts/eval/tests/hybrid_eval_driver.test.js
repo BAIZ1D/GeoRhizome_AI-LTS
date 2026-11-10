@@ -396,3 +396,15 @@ test("run downgrades decisional manifest under non-18.18.0 node", async () => {
 });
 
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+test("loadChunkMap reads exporter format {chunk_key: {lancedb_id}}", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-data-"));
+  fs.writeFileSync(
+    path.join(dir, "chunks.json"),
+    JSON.stringify({
+      "a:b:0": { text: "x", lancedb_id: "uuid-1", has_sparse: true },
+    }),
+  );
+  const m = drv.loadChunkMap({ fs }, dir);
+  assert.strictEqual(m.get("uuid-1"), "a:b:0");
+});

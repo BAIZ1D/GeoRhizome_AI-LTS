@@ -181,9 +181,13 @@ class LanceDb extends VectorDatabase {
     rerank: _rerank = false,
     // Gating is resolved by performSimilaritySearch; accepted for pass-through.
     hybrid: _hybrid = null,
+    // Opt-in eval seam (never passed by production callers); see evalOpts docs
+    // in hybridSimilarityResponse. Null keeps behaviour byte-identical.
+    evalOpts = null,
   }) {
     locks.assertNotSyncing(namespace);
-    const cfg = rerankerClient.loadRerankerConfig();
+    const cfg =
+      (evalOpts && evalOpts.rerankerCfg) || rerankerClient.loadRerankerConfig();
     const finalLimit = cfg.final_top_k || topN || 10;
     const wideCount = rerankerClient.resolveWideCount(cfg, finalLimit);
     const empty = { contextTexts: [], sourceDocuments: [], scores: [] };
@@ -196,7 +200,9 @@ class LanceDb extends VectorDatabase {
       candidateRows = await collection
         .vectorSearch(queryVector)
         .distanceType("cosine")
-        .limit(wideCount)
+        .limit(
+          evalOpts ? Math.max(wideCount, evalOpts.metricDepth || 0) : wideCount
+        )
         .toArray();
       // WR-05: a sync may have started while we read; never return or
       // misreport results from a table that was being swapped.
@@ -216,6 +222,15 @@ class LanceDb extends VectorDatabase {
       throw err;
     }
     if (!candidateRows || candidateRows.length === 0) return empty;
+    if (evalOpts) {
+      const cap = evalOpts.capture || (evalOpts.capture = {});
+      cap.denseIds = candidateRows
+        .slice(0, evalOpts.metricDepth || candidateRows.length)
+        .map((r) => String(r.id));
+      cap.path = "dense";
+      candidateRows = candidateRows.slice(0, wideCount);
+      cap.poolSize = candidateRows.length;
+    }
 
     const unpinned = (row) =>
       !filterIdentifiers.includes(sourceIdentifier(row));
@@ -229,6 +244,10 @@ class LanceDb extends VectorDatabase {
     };
 
     // Stage 2: cross-encoder rerank (logit scores). Slim payload: id + text.
+    if (evalOpts && evalOpts.skipRerank) {
+      evalOpts.capture.reason = "skip_rerank";
+      return result;
+    }
     const { results } = !cfg.enabled
       ? { results: null }
       : await rerankerClient.rerank({
@@ -243,16 +262,23 @@ class LanceDb extends VectorDatabase {
 
     if (results) {
       // Logit filter only; cosine scores are never mixed into this list.
-      results
+      const ranked = results
         .map((r) => ({ row: candidateRows[Number(r.id)], score: r.score }))
         .filter(({ row, score }) => row && score >= cfg.min_reranker_score)
-        .filter(({ row }) => unpinned(row))
-        .slice(0, finalLimit)
-        .forEach(({ row, score }) => push(row, score));
+        .filter(({ row }) => unpinned(row));
+      if (evalOpts) {
+        evalOpts.capture.rerankedAll = ranked.map(({ row, score }) => ({
+          id: String(row.id),
+          score,
+        }));
+        evalOpts.capture.reason = "ok";
+      }
+      ranked.slice(0, finalLimit).forEach(({ row, score }) => push(row, score));
       result.rerankUsed = true;
       return result;
     }
 
+    if (evalOpts) evalOpts.capture.reason = "reranker_fallback";
     // Fallback: Stage 1 cosine order with the cosine similarity threshold.
     candidateRows
       .map((row) => ({ row, score: this.distanceToSimilarity(row._distance) }))
@@ -276,9 +302,14 @@ class LanceDb extends VectorDatabase {
     queryVector,
     topN = 5,
     filterIdentifiers = [],
+    // Opt-in eval seam, null in production. Fields: capture (object filled
+    // with denseIds/sparseIds/fusedAll/rerankedAll/poolSize/path/reason),
+    // metricDepth, skipRerank, rerankerCfg, hybridCfg, sparseQuery.
+    evalOpts = null,
   }) {
-    const hybridCfg = loadHybridConfig();
-    const rerankCfg = rerankerClient.loadRerankerConfig();
+    const hybridCfg = (evalOpts && evalOpts.hybridCfg) || loadHybridConfig();
+    const rerankCfg =
+      (evalOpts && evalOpts.rerankerCfg) || rerankerClient.loadRerankerConfig();
     const finalLimit = rerankCfg.final_top_k || topN || 10;
     const wideCount = rerankerClient.resolveWideCount(rerankCfg, finalLimit);
 
@@ -303,10 +334,13 @@ class LanceDb extends VectorDatabase {
     );
     const sparseLeg = withTimeout(
       (async () => {
-        const { vec, reason } = await encodeQuery(query, {
-          cfg: loadSparseConfig(),
-          timeoutMs: hybridCfg.sparse_query_timeout_ms,
-        });
+        const { vec, reason } =
+          evalOpts && evalOpts.sparseQuery
+            ? { vec: evalOpts.sparseQuery, reason: null }
+            : await encodeQuery(query, {
+                cfg: loadSparseConfig(),
+                timeoutMs: hybridCfg.sparse_query_timeout_ms,
+              });
         if (!vec) throw tagged(reason || REASONS.SPARSE_UNAVAILABLE);
         const scored = await scoreTable(table, vec, hybridCfg.sparse_top_n);
         if (!scored || scored.length === 0) throw tagged(REASONS.SPARSE_EMPTY);
@@ -335,13 +369,21 @@ class LanceDb extends VectorDatabase {
       return { fallback: REASONS.MISSING_ROW_ID };
 
     const byId = new Map(denseRows.map((r) => [String(r.id), r]));
-    const fused = fuse(
+    const fusedFull = fuse(
       [
         { name: "dense", ids: denseRows.map((r) => String(r.id)) },
         { name: "sparse", ids: sparseHits.map((h) => String(h.id)) },
       ],
       hybridCfg.rrf_k
-    ).slice(0, wideCount);
+    );
+    const fused = fusedFull.slice(0, wideCount);
+    if (evalOpts) {
+      const cap = evalOpts.capture || (evalOpts.capture = {});
+      const depth = evalOpts.metricDepth || Infinity;
+      cap.denseIds = denseRows.slice(0, depth).map((r) => String(r.id));
+      cap.sparseIds = sparseHits.slice(0, depth).map((h) => String(h.id));
+      cap.fusedAll = fusedFull.map((f) => ({ id: String(f.id), rrf: f.rrf }));
+    }
 
     // Hydrate sparse-only ids (UUID-validated before SQL interpolation).
     const missing = fused
@@ -372,6 +414,7 @@ class LanceDb extends VectorDatabase {
       fused: candidates.length,
     };
     if (candidates.length === 0) return { fallback: REASONS.SPARSE_EMPTY };
+    if (evalOpts) evalOpts.capture.poolSize = candidates.length;
 
     const unpinned = (row) =>
       !filterIdentifiers.includes(sourceIdentifier(row));
@@ -384,6 +427,16 @@ class LanceDb extends VectorDatabase {
       result.scores.push(score);
     };
 
+    if (evalOpts && evalOpts.skipRerank) {
+      evalOpts.capture.path = PATHS.HYBRID_RRF;
+      evalOpts.capture.reason = "skip_rerank";
+      return {
+        result,
+        retrievalPath: PATHS.HYBRID_RRF,
+        reason: "skip_rerank",
+        counts,
+      };
+    }
     const { results, reason: rrReason } = !rerankCfg.enabled
       ? { results: null, reason: "disabled" }
       : await rerankerClient.rerank({
@@ -399,12 +452,19 @@ class LanceDb extends VectorDatabase {
 
     if (results) {
       const cand = new Map(candidates.map((c) => [String(c.id), c]));
-      results
+      const ranked = results
         .map((r) => ({ c: cand.get(String(r.id)), score: r.score }))
         .filter(({ c, score }) => c && score >= rerankCfg.min_reranker_score)
-        .filter(({ c }) => unpinned(c.row))
-        .slice(0, finalLimit)
-        .forEach(({ c, score }) => push(c.row, score));
+        .filter(({ c }) => unpinned(c.row));
+      if (evalOpts) {
+        evalOpts.capture.rerankedAll = ranked.map(({ c, score }) => ({
+          id: String(c.id),
+          score,
+        }));
+        evalOpts.capture.path = PATHS.HYBRID_RERANK;
+        evalOpts.capture.reason = REASONS.OK;
+      }
+      ranked.slice(0, finalLimit).forEach(({ c, score }) => push(c.row, score));
       return {
         result,
         retrievalPath: PATHS.HYBRID_RERANK,
@@ -413,6 +473,10 @@ class LanceDb extends VectorDatabase {
       };
     }
 
+    if (evalOpts) {
+      evalOpts.capture.path = PATHS.HYBRID_RRF;
+      evalOpts.capture.reason = rerankerReason(rrReason);
+    }
     // Reranker down: RRF order, no cosine/logit threshold on RRF scores.
     candidates
       .filter((c) => unpinned(c.row))

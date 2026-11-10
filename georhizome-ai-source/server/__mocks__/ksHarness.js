@@ -20,7 +20,9 @@ function createHarness({ partSize = 10, archiveBytes = 25 } = {}) {
     allowedScryptParams: [{ N: 1024, r: base.scrypt.r, p: base.scrypt.p }],
     max_extract_bytes: 100000,
   };
-  const mem = createMemGithub(cfg.catalog_tag_prefix);
+  const mem = createMemGithub(cfg.catalog_tag_prefix, {
+    maxBumps: cfg.tag_reserved_max_bumps,
+  });
   const github = require("../utils/knowledgeSync/github");
   const locks = require("../utils/knowledgeSync/locks");
   const exportCalls = [];

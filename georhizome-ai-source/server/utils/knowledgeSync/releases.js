@@ -161,7 +161,7 @@ async function publishWorkspace({
       signal,
     });
     const entry = catalog.entries.find((e) => e.randomId === rid) || null;
-    const N = await nextVersion(client, entry, rid, { signal });
+    let N = await nextVersion(client, entry, rid, { signal });
     // D-13: stale drafts for this workspace only (never published ones).
     const stale = (
       await client.listReleasesByTagPrefix(`ks-${rid}-v`, { signal })
@@ -171,126 +171,147 @@ async function publishWorkspace({
       await client.deleteTag(r.tag_name, { signal });
     }
 
-    let archivePath = null;
-    let partDir = null;
-    let publishedId = null;
-    const tag = releaseTag(rid, N);
-    try {
-      cancelled();
-      const exp = await dep(
-        deps,
-        "exportWorkspace"
-      )({
-        slug,
-        passphrase,
-        config: cfg,
-        versionId: N,
-        overwrite: true,
-        lockHeld: true,
-        onPhase: (p) => c.setPhase && c.setPhase(p),
-        signal,
-      });
-      archivePath = exp.archivePath;
-      await requireFreeSpace(staging, exp.bytes, { config: cfg });
-      partDir = path.join(staging, `pub-${rid}-v${N}-${uuidv4()}`);
-      assertWithin(staging, partDir);
-      const parts = await splitFile(archivePath, cfg.part_size_bytes, partDir, {
-        signal,
-      });
-      const index = buildPublicIndex(exp.manifest, parts);
-      const indexFile = path.join(partDir, INDEX_ASSET_NAME);
-      await fs.promises.writeFile(indexFile, JSON.stringify(index));
-      const payload = validatePreviewPayload({
-        manifest: exp.manifest,
-        docs: exp.docs,
-      });
-      const previewEnc = await sem.run(() =>
-        encryptBuffer(Buffer.from(JSON.stringify(payload)), passphrase, {
-          kind: "catalog",
-          config: cfg,
-        })
-      );
-      const previewFile = path.join(partDir, PREVIEW_ASSET_NAME);
-      await fs.promises.writeFile(previewFile, previewEnc);
-
-      cancelled();
-      if (c.setPhase) c.setPhase("upload");
-      const files = [
-        ...parts.map((p) => ({
-          name: p.name,
-          file: path.join(partDir, p.name),
-        })),
-        { name: INDEX_ASSET_NAME, file: indexFile },
-        { name: PREVIEW_ASSET_NAME, file: previewFile },
-      ];
-      let total = 0;
-      for (const f of files) total += (await fs.promises.stat(f.file)).size;
-      let sent = 0;
-      const rel = await client.createDraftRelease(
-        { tag, name: tag, body: RELEASE_BODY },
-        { signal }
-      );
-      for (const f of files) {
-        cancelled();
-        await client.uploadAsset(rel.id, f.name, f.file, {
-          signal,
-          onBytes: (n) => {
-            sent += n;
-            if (c.setPercent && total) c.setPercent((sent / total) * 100);
-          },
-        });
-      }
-      await client.publishRelease(rel.id, { signal });
-      publishedId = rel.id;
-
-      // Catalog LAST, serialized process-wide (B1).
-      const sizeBytes = exp.manifest.files.reduce((s, f) => s + f.size, 0);
+    for (let bumps = 0; ; bumps++) {
+      let archivePath = null;
+      let partDir = null;
+      let publishedId = null;
+      let rel = null;
+      const tag = releaseTag(rid, N);
       try {
-        await catalogMutex(async () => {
-          const latest = await readLatestCatalog({
-            client,
-            deps,
-            config: cfg,
-            passphrase,
-            signal,
-          });
-          const next = addVersion(
-            latest.catalog,
-            { name: workspace.name, slug, randomId: rid },
-            {
-              version: N,
-              tag,
-              parts: parts.length,
-              sizeBytes,
-              docCount: exp.docs.length,
-              publishedAt: new Date().toISOString(),
-            }
-          );
-          await publishCatalog({
-            client,
-            catalog: next,
-            passphrase,
-            config: cfg,
-            signal,
-          });
+        cancelled();
+        const exp = await dep(
+          deps,
+          "exportWorkspace"
+        )({
+          slug,
+          passphrase,
+          config: cfg,
+          versionId: N,
+          overwrite: true,
+          lockHeld: true,
+          onPhase: (p) => c.setPhase && c.setPhase(p),
+          signal,
         });
-      } catch (e) {
-        try {
-          await client.deleteRelease(publishedId);
-          await client.deleteTag(tag);
-        } catch {
-          safeLog("warn", "orphaned version release after catalog failure", {
-            tag,
+        archivePath = exp.archivePath;
+        await requireFreeSpace(staging, exp.bytes, { config: cfg });
+        partDir = path.join(staging, `pub-${rid}-v${N}-${uuidv4()}`);
+        assertWithin(staging, partDir);
+        const parts = await splitFile(
+          archivePath,
+          cfg.part_size_bytes,
+          partDir,
+          {
+            signal,
+          }
+        );
+        const index = buildPublicIndex(exp.manifest, parts);
+        const indexFile = path.join(partDir, INDEX_ASSET_NAME);
+        await fs.promises.writeFile(indexFile, JSON.stringify(index));
+        const payload = validatePreviewPayload({
+          manifest: exp.manifest,
+          docs: exp.docs,
+        });
+        const previewEnc = await sem.run(() =>
+          encryptBuffer(Buffer.from(JSON.stringify(payload)), passphrase, {
+            kind: "catalog",
+            config: cfg,
+          })
+        );
+        const previewFile = path.join(partDir, PREVIEW_ASSET_NAME);
+        await fs.promises.writeFile(previewFile, previewEnc);
+
+        cancelled();
+        if (c.setPhase) c.setPhase("upload");
+        const files = [
+          ...parts.map((p) => ({
+            name: p.name,
+            file: path.join(partDir, p.name),
+          })),
+          { name: INDEX_ASSET_NAME, file: indexFile },
+          { name: PREVIEW_ASSET_NAME, file: previewFile },
+        ];
+        let total = 0;
+        for (const f of files) total += (await fs.promises.stat(f.file)).size;
+        let sent = 0;
+        rel = await client.createDraftRelease(
+          { tag, name: tag, body: RELEASE_BODY },
+          { signal }
+        );
+        for (const f of files) {
+          cancelled();
+          await client.uploadAsset(rel.id, f.name, f.file, {
+            signal,
+            onBytes: (n) => {
+              sent += n;
+              if (c.setPercent && total) c.setPercent((sent / total) * 100);
+            },
           });
         }
-        throw e;
+        await client.publishRelease(rel.id, { signal });
+        publishedId = rel.id;
+
+        // Catalog LAST, serialized process-wide (B1).
+        const sizeBytes = exp.manifest.files.reduce((s, f) => s + f.size, 0);
+        try {
+          await catalogMutex(async () => {
+            const latest = await readLatestCatalog({
+              client,
+              deps,
+              config: cfg,
+              passphrase,
+              signal,
+            });
+            const next = addVersion(
+              latest.catalog,
+              { name: workspace.name, slug, randomId: rid },
+              {
+                version: N,
+                tag,
+                parts: parts.length,
+                sizeBytes,
+                docCount: exp.docs.length,
+                publishedAt: new Date().toISOString(),
+              }
+            );
+            await publishCatalog({
+              client,
+              catalog: next,
+              passphrase,
+              config: cfg,
+              signal,
+            });
+          });
+        } catch (e) {
+          try {
+            await client.deleteRelease(publishedId);
+            await client.deleteTag(tag);
+          } catch {
+            safeLog("warn", "orphaned version release after catalog failure", {
+              tag,
+            });
+          }
+          throw e;
+        }
+        await onCatalogChanged();
+        return { slug, versionId: N, tag, parts: parts.length };
+      } catch (e) {
+        // Gap 14-1: GitHub reserves tags of deleted immutable releases.
+        if (!e || e.code !== "KS_E_TAG_RESERVED" || publishedId !== null)
+          throw e;
+        try {
+          if (rel) await client.deleteRelease(rel.id, { signal });
+          await client.deleteTag(tag, { signal });
+        } catch {
+          safeLog("warn", "reserved tag cleanup failed", { tag });
+        }
+        if (bumps >= cfg.tag_reserved_max_bumps) throw e;
+        safeLog("warn", "version tag reserved, bumping", { tag, next: N + 1 });
+        N += 1;
+      } finally {
+        if (archivePath) await fs.promises.rm(archivePath, { force: true });
+        if (partDir)
+          await fs.promises.rm(partDir, { recursive: true, force: true });
       }
-      await onCatalogChanged();
-      return { slug, versionId: N, tag, parts: parts.length };
-    } finally {
-      if (archivePath) await fs.promises.rm(archivePath, { force: true });
-      if (partDir)
-        await fs.promises.rm(partDir, { recursive: true, force: true });
     }
   });
 }

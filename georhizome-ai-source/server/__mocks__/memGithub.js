@@ -1,8 +1,15 @@
 // In-memory GitHub release store used by knowledgeSync orchestration tests.
 const fs = require("fs");
+const { KnowledgeSyncError } = require("../utils/knowledgeSync/errors");
 
-function createMemGithub(prefix = "ks-catalog-") {
+function createMemGithub(prefix = "ks-catalog-", { maxBumps = 5 } = {}) {
   const releases = [];
+  // Tags GitHub refuses (deleted immutable releases); mirrors real client.
+  const reserved = new Set();
+  const reject = (tag) => {
+    if (reserved.has(tag))
+      throw new KnowledgeSyncError("KS_E_TAG_RESERVED", { phase: "publish" });
+  };
   const calls = [];
   const fail = {};
   let id = 100;
@@ -21,6 +28,7 @@ function createMemGithub(prefix = "ks-catalog-") {
     async createDraftRelease({ tag }) {
       log("createDraft", tag);
       trip("createDraft", tag);
+      reject(tag);
       const r = { id: ++id, tag_name: tag, draft: true, assets: new Map() };
       releases.push(r);
       return { id: r.id, tag_name: tag };
@@ -36,6 +44,7 @@ function createMemGithub(prefix = "ks-catalog-") {
     async publishRelease(rid) {
       log("publish", find(rid).tag_name);
       trip("publish", find(rid).tag_name);
+      reject(find(rid).tag_name);
       find(rid).draft = false;
       return {};
     },
@@ -65,11 +74,21 @@ function createMemGithub(prefix = "ks-catalog-") {
         (x) => x.tag_name.startsWith(prefix) && !x.draft
       ))
         max = Math.max(max, Number(r.tag_name.slice(prefix.length)));
-      const tag = prefix + String(max + 1).padStart(4, "0");
-      const rel = await client.createDraftRelease({ tag });
-      await client.uploadAsset(rel.id, "catalog.bin", file);
-      await client.publishRelease(rel.id);
-      return { tag, seq: max + 1 };
+      for (let seq = max + 1, bumps = 0; ; seq++, bumps++) {
+        const tag = prefix + String(seq).padStart(4, "0");
+        let rel = null;
+        try {
+          rel = await client.createDraftRelease({ tag });
+          await client.uploadAsset(rel.id, "catalog.bin", file);
+          await client.publishRelease(rel.id);
+          return { tag, seq };
+        } catch (e) {
+          if (e.code !== "KS_E_TAG_RESERVED") throw e;
+          if (rel) await client.deleteRelease(rel.id);
+          await client.deleteTag(tag);
+          if (bumps >= maxBumps) throw e;
+        }
+      }
     },
   };
 
@@ -84,7 +103,7 @@ function createMemGithub(prefix = "ks-catalog-") {
     return new Response(buf, { status: 200 });
   };
 
-  return { client, releases, calls, fail, fetchImpl };
+  return { client, releases, calls, fail, reserved, fetchImpl };
 }
 
 module.exports = { createMemGithub };

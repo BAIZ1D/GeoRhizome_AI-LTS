@@ -1,0 +1,70 @@
+name: docker-core-verify
+
+# Phase 16 secondary Linux job: build the core image (amd64, no push, no registry login)
+# and run the Japanese E2E against it with native CPU services on the runner.
+# Multi-arch publishing stays in docker-build.yml.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/windows-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-core-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: georhizome-ai-source/.nvmrc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface/hub
+            ~/.georhizome/storage/models
+          key: ${{ runner.os }}-models-${{ hashFiles('config/app_config.json') }}-v1
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build core image (amd64, no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./georhizome-ai-source/
+          file: ./georhizome-ai-source/docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: georhizome-core:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run container against host services + E2E
+        run: bash scripts/ci/run_core_container.sh
+
+      - name: Upload logs and E2E JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-core-verify
+          if-no-files-found: warn
+          path: |
+            core-e2e.json
+            core-container.log
+            ~/.georhizome/logs/*.log

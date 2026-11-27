@@ -106,6 +106,8 @@ class Engine:
             self.state = "loading"
             try:
                 self.cfg = rr.load_reranker_config(self.config_dir)
+                # build_reranker passes the pinned revision (app_config reranker.revision) when the
+                # resolved model id equals the config default (D-16).
                 model, info = rr.build_reranker(self.cfg, self._tier(), factory=CE_FACTORY)
             except Exception as e:  # noqa: BLE001
                 self.state = "degraded"

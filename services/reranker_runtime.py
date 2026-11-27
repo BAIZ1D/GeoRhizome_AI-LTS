@@ -205,15 +205,28 @@ def _param_dtype(model: Any):
     return next(model.model.parameters()).dtype
 
 
-def _load(factory: Callable[..., Any], name: str, device: str, dtype: Any, max_len: int) -> Any:
+def resolve_revision(model_id: str, cfg: Dict[str, Any]) -> Optional[str]:
+    """Pinned HF revision, only when model_id is the config default (D-16)."""
+    rev = (cfg or {}).get("revision")
+    if rev and model_id == (cfg or {}).get("model_name"):
+        return str(rev)
+    return None
+
+
+def _load(factory: Callable[..., Any], name: str, device: str, dtype: Any, max_len: int,
+          revision: Optional[str] = None) -> Any:
     import torch
 
+    kw: Dict[str, Any] = {}
+    if revision:
+        kw["revision"] = revision
     m = factory(
         name,
         device=device,
         max_length=max_len,
         model_kwargs={"dtype": dtype},
         activation_fn=torch.nn.Identity(),
+        **kw,
     )
     got = _param_dtype(m)
     if got != dtype:
@@ -248,6 +261,7 @@ def build_reranker(
     active = load_active() if active is None else active
 
     model_id, source = resolve_model(env, active, tier.get("model"))
+    revision = resolve_revision(model_id, cfg)
     device = resolve_device(tier.get("device", "auto"), has_cuda, has_mps)
     precision, msg = resolve_precision(tier.get("precision"), device)
     if msg:
@@ -264,7 +278,7 @@ def build_reranker(
 
     try:
         if device == "mps" and precision == "fp16":
-            m = _load(factory, model_id, device, torch.float32, max_len)
+            m = _load(factory, model_id, device, torch.float32, max_len, revision)
             ok, metrics = mps_fp16_self_test(m, pairs or load_selftest_pairs(), bs, min_rho)
             info["selftest"] = {"ok": ok, **metrics}
             log.info("[Reranker] mps fp16 self-test %s: %s", "PASS" if ok else "FAIL", metrics)
@@ -275,10 +289,10 @@ def build_reranker(
                 del m
                 _free_accel()
                 precision = "fp32"
-                m = _load(factory, model_id, device, torch.float32, max_len)
+                m = _load(factory, model_id, device, torch.float32, max_len, revision)
         else:
             dt = torch.float16 if precision == "fp16" else torch.float32
-            m = _load(factory, model_id, device, dt, max_len)
+            m = _load(factory, model_id, device, dt, max_len, revision)
     except Exception as e:  # noqa: BLE001
         dtype_error = isinstance(e, RuntimeError) and ("dtype" in str(e) or "conversion" in str(e))
         if dtype_error or device == "cpu":
@@ -287,7 +301,7 @@ def build_reranker(
         _free_accel()
         info["fallback"] = f"{device} load failed: {e}"
         device, precision = "cpu", "fp32"
-        m = _load(factory, model_id, "cpu", torch.float32, max_len)
+        m = _load(factory, model_id, "cpu", torch.float32, max_len, revision)
 
     info["device"], info["precision"] = device, precision
     log.info("[Reranker] loaded %s", info)

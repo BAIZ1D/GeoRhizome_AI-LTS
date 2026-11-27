@@ -241,3 +241,19 @@ def test_predict_passes_batch(fake_ce):
     model, info = rr.build_reranker(_cfg(), tier, factory=fake_ce, accel=(False, False), env={}, active={})
     rr.predict(model, info, [("q", "a"), ("q", "bb")])
     assert model.predict_calls[-1]["batch_size"] == 8
+
+
+def test_resolve_revision_match_and_mismatch():
+    cfg = {"model_name": "org/r", "revision": "deadbeef"}
+    assert rr.resolve_revision("org/r", cfg) == "deadbeef"
+    assert rr.resolve_revision("hot/swap", cfg) is None
+
+
+def test_build_passes_revision_only_for_default(fake_ce):
+    tier = {"name": "medium", "model": "M", "precision": "fp16", "batch_size": 8, "device": "auto"}
+    rr.build_reranker(_cfg(model_name="M", revision="sha1"), tier, factory=fake_ce,
+                      accel=(False, False), env={}, active={})
+    assert fake_ce.instances[-1].kwargs["revision"] == "sha1"
+    rr.build_reranker(_cfg(model_name="M", revision="sha1"), tier, factory=fake_ce,
+                      accel=(False, False), env={"RERANKER_MODEL_PREF": "other/x"}, active={})
+    assert "revision" not in fake_ce.instances[-1].kwargs

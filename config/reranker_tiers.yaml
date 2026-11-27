@@ -4,7 +4,8 @@
 # under-report (~7.x-8.6). The single low/medium boundary is app_config.json
 # llm.low_ram_max_gb (9): the medium tier's min_ram_gb is injected from it at load time,
 # so it is intentionally NOT defined here. high needs >= 15 GB and an accelerator.
-# device "auto" = cuda > mps > cpu. A detected cuda/mps is never overridden.
+# device "auto" = cuda > mps > cpu. A detected cuda is never overridden; "cpu" overrides mps
+# (low tier: MPS on an 8 GB unified-memory Mac swaps the full stack into a kernel panic).
 # precision on cpu is always forced to fp32; mps fp16 requires a load-time self-test.
 # candidate_count is the hard server-side cap on candidates scored per /rerank call.
 model: "cl-nagoya/ruri-v3-reranker-310m"
@@ -13,7 +14,7 @@ tiers:
     model: "cl-nagoya/ruri-v3-reranker-310m"
     precision: "fp16"
     batch_size: 4
-    device: "auto"
+    device: "cpu"
     min_ram_gb: 0
     candidate_count: 15
   medium:

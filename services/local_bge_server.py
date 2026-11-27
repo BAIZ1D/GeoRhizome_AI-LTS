@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from core.config_io import get_config_dir
+from core.ram_profile import detect_ram_gb, low_ram_max_gb
 
 REAPER_TICK_S = 30.0
 FALLBACK_MODEL = "cl-nagoya/ruri-v3-310m"
@@ -75,6 +76,8 @@ def load_settings(config_dir: str) -> Dict[str, Any]:
         "dimension": emb.get("dimension"),
         "idle_unload_seconds": float(emb.get("idle_unload_seconds", FALLBACK_IDLE_UNLOAD_SECONDS) or 0),
         "mps_fp16": bool(emb.get("mps_fp16", True)),
+        "mps_low_ram_cpu": bool(emb.get("mps_low_ram_cpu", True)),
+        "low_ram_max_gb": low_ram_max_gb(cfg),
         "parity_min_cosine": float(emb.get("parity_min_cosine", FALLBACK_PARITY_MIN_COSINE)),
     }
 
@@ -108,6 +111,17 @@ def _resolve_device() -> str:
     except Exception:  # noqa: BLE001
         pass
     return "cpu"
+
+
+def _low_ram_device(device: str, cfg: Dict[str, Any]) -> str:
+    """MPS shares unified RAM and its allocations are invisible to RSS; on a
+    low-RAM Mac (<= llm.low_ram_max_gb) the full stack swaps, so use CPU."""
+    if device == "mps" and cfg.get("mps_low_ram_cpu", True):
+        ram = detect_ram_gb()
+        if 0 < ram <= float(cfg.get("low_ram_max_gb", 9)):
+            print(f"[Embedder] {ram:.1f} GB RAM <= low_ram_max_gb: mps -> cpu", flush=True)
+            return "cpu"
+    return device
 
 
 def _rss_mb() -> Optional[float]:
@@ -149,7 +163,7 @@ class Engine:
             self.state = "loading"
             try:
                 self.cfg = load_settings(self.config_dir)
-                device = _resolve_device()
+                device = _low_ram_device(_resolve_device(), self.cfg)
                 print(f"[Embedder] loading {self.cfg['model']} on {device}...", flush=True)
                 model = self._new_model(device)
                 self.device, self.precision, self.selftest = device, "fp32", None

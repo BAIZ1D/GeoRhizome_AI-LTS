@@ -8,6 +8,7 @@
     "max_concurrent_chunks": 2,
     "idle_unload_seconds": 300,
     "mps_fp16": true,
+    "mps_low_ram_cpu": true,
     "parity_min_cosine": 0.999
   },
   "text_splitter": {

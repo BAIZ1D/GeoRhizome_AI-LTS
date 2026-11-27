@@ -25,7 +25,7 @@ def test_tiers_yaml_all_ruri_and_values():
     for v in t.values():
         assert v["model"] == model
         assert "onnx" not in str(v) and "quantization" not in v
-    assert (t["low"]["precision"], t["low"]["batch_size"], t["low"]["device"], t["low"]["min_ram_gb"]) == ("fp16", 4, "auto", 0)
+    assert (t["low"]["precision"], t["low"]["batch_size"], t["low"]["device"], t["low"]["min_ram_gb"]) == ("fp16", 4, "cpu", 0)
     assert t["low"]["candidate_count"] == 15
     assert (t["medium"]["precision"], t["medium"]["batch_size"], t["medium"]["device"]) == ("fp16", 8, "auto")
     assert t["medium"]["min_ram_gb"] == 9.0  # injected from llm.low_ram_max_gb
@@ -65,7 +65,7 @@ def test_effective_candidate_count():
 # ---- RRK-03 -------------------------------------------------------------
 def test_resolve_device():
     assert rr.resolve_device("auto", True, True) == "cuda"
-    assert rr.resolve_device("cpu", False, True) == "mps"
+    assert rr.resolve_device("cpu", False, True) == "cpu"
     assert rr.resolve_device("cpu", True, False) == "cuda"
     assert rr.resolve_device("auto", False, False) == "cpu"
     with pytest.raises(ValueError):

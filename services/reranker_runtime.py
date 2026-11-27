@@ -119,7 +119,8 @@ def detect_ram_and_accel() -> Tuple[float, bool, bool]:
 
 
 def resolve_device(yaml_device: str, has_cuda: bool, has_mps: bool) -> str:
-    """cuda > mps > cpu. A detected accelerator is never overridden by YAML."""
+    """cuda > mps > cpu. A detected CUDA is never overridden by YAML; an explicit
+    "cpu" overrides MPS (unified memory: low-RAM Macs swap with MPS weights)."""
     yd = (yaml_device or "auto").lower()
     if yd not in _VALID_DEVICES:
         raise ValueError(f"unknown reranker device {yaml_device!r}")
@@ -129,6 +130,8 @@ def resolve_device(yaml_device: str, has_cuda: bool, has_mps: bool) -> str:
         dev = "mps"
     else:
         dev = "cpu"
+    if dev == "mps" and yd == "cpu":
+        return "cpu"
     if yd != "auto" and yd != dev:
         log.info("tier device %r ignored: detected %s", yd, dev)
     return dev

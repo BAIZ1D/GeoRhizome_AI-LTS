@@ -185,6 +185,7 @@ def mps_srv(srv, monkeypatch):
     HalfST.mode = "same"
     monkeypatch.setattr(srv, "ST_FACTORY", HalfST)
     monkeypatch.setattr(srv, "_resolve_device", lambda: "mps")
+    monkeypatch.setattr(srv, "detect_ram_gb", lambda: 16.0)
     srv.engine = srv.Engine()
     return srv
 
@@ -271,3 +272,16 @@ def test_health_dimension_loaded_wins(srv, tmp_config_dir):
         assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200
         h = c.get("/health").json()
     assert h["dimension"] == 3
+
+
+def test_low_ram_device_forces_cpu_on_mps(monkeypatch):
+    import local_bge_server as srv
+
+    cfg = {"mps_low_ram_cpu": True, "low_ram_max_gb": 9}
+    monkeypatch.setattr(srv, "detect_ram_gb", lambda: 8.0)
+    assert srv._low_ram_device("mps", cfg) == "cpu"
+    assert srv._low_ram_device("cuda", cfg) == "cuda"
+    monkeypatch.setattr(srv, "detect_ram_gb", lambda: 16.0)
+    assert srv._low_ram_device("mps", cfg) == "mps"
+    monkeypatch.setattr(srv, "detect_ram_gb", lambda: 8.0)
+    assert srv._low_ram_device("mps", dict(cfg, mps_low_ram_cpu=False)) == "mps"

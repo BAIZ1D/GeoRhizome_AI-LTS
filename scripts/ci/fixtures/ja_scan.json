@@ -1,0 +1,7 @@
+{
+  "fileName": "ja_scan.pdf",
+  "question": "この文章の語り手は誰ですか？",
+  "expectKeyword": "猫",
+  "minJaRatio": 0.5,
+  "minSources": 1
+}

@@ -35,11 +35,15 @@ try {
 # installers\georhizome_setup.py; nothing model-specific is hardcoded here.
 $ErrorActionPreference = "Stop"
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+# CI mode (GR_CI=1): unattended, no Docker check, no shortcuts, no compose pull, no key prompts.
+$CI = [bool]$env:GR_CI
 
 function Fail([string]$Message) {
     Write-Host "[ERROR] $Message" -ForegroundColor Red
-    Write-Host "Press any key to exit..." -ForegroundColor Cyan
-    $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
+    if (-not $CI) {
+        Write-Host "Press any key to exit..." -ForegroundColor Cyan
+        $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
+    }
     exit 1
 }
 
@@ -78,11 +82,13 @@ Write-Host "============================================================" -Foreg
 
 # 1. Check Docker
 Write-Host "[INFO] 実行環境を確認しています..." -ForegroundColor Gray
-if (-Not (Get-Command "docker" -ErrorAction SilentlyContinue)) {
-    Fail "Docker Desktop がインストールされていません。https://www.docker.com/products/docker-desktop/"
+if (-not $CI) {
+    if (-Not (Get-Command "docker" -ErrorAction SilentlyContinue)) {
+        Fail "Docker Desktop がインストールされていません。https://www.docker.com/products/docker-desktop/"
+    }
+    Invoke-Native "Docker Desktop が起動していません" { docker info --format "{{.ServerVersion}}" }
+    Write-Host "[SUCCESS] Docker Desktop の稼働を確認しました。" -ForegroundColor Green
 }
-Invoke-Native "Docker Desktop が起動していません" { docker info --format "{{.ServerVersion}}" }
-Write-Host "[SUCCESS] Docker Desktop の稼働を確認しました。" -ForegroundColor Green
 
 # 2. Hardware Detection
 Write-Host ""
@@ -106,7 +112,14 @@ Write-Host "[STEP] インストールディレクトリを構成しています.
 
 # 5. Download the source (services, config, installers)
 Write-Host "[STEP] ソースコードをダウンロードしています..." -ForegroundColor Gray
-Get-Source $SourceDir
+if ($env:GR_LOCAL_SOURCE -and (Test-Path $env:GR_LOCAL_SOURCE)) {
+    # Local checkout instead of downloading main from GitHub (CI / offline).
+    & robocopy $env:GR_LOCAL_SOURCE $SourceDir /E /XD ".git" "node_modules" ".venv" ".claude" "models" /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { Fail "ローカルソースのコピーに失敗しました (robocopy exit code $LASTEXITCODE)" }
+    $global:LASTEXITCODE = 0
+} else {
+    Get-Source $SourceDir
+}
 if (Test-Path "$SourceDir\models") { Remove-Item "$SourceDir\models" -Recurse -Force }
 New-Item -ItemType Junction -Path "$SourceDir\models" -Target $ModelsDir | Out-Null
 
@@ -134,8 +147,8 @@ services:
 '@
 [System.IO.File]::WriteAllText("$INSTALL_DIR\docker-compose.yml", $ComposeContent, $Utf8NoBom)
 
-# 7. Python runtime (torch==2.5.1 ships wheels for Python 3.10-3.12 only)
-Write-Host "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / CUDA)..." -ForegroundColor Cyan
+# 7. Python runtime (torch==2.5.1 ships wheels for Python <=3.12; PyMuPDF/pymupdf4llm 2.2 need >=3.11)
+Write-Host "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / CPU)..." -ForegroundColor Cyan
 $PyExe = $null
 $PyArgs = @()
 $VersionCheck = "import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)"
@@ -160,10 +173,23 @@ if (Test-Path $VenvPy) {
     if ($LASTEXITCODE -ne 0) { Remove-Item "$SourceDir\.venv" -Recurse -Force }
 }
 Invoke-Native "venv の作成に失敗しました" { & $PyExe @PyArgs -m venv .venv }
+# Native OCR (default path) needs PyMuPDF/pymupdf4llm 2.2, which require Python 3.11 or 3.12.
+$OcrVersionCheck = "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] < (3, 13) else 1)"
+& $VenvPy -c $OcrVersionCheck
+if ($LASTEXITCODE -ne 0) {
+    Fail "ネイティブOCR (PyMuPDF 2.2) には Python 3.11 または 3.12 が必要です (Python 3.10 は未対応)。python.org から 3.12 をインストールしてください。"
+}
 
 Write-Host "   依存パッケージをインストールしています (数分かかる場合があります)..." -ForegroundColor Yellow
 Invoke-Native "pip の更新に失敗しました" { & $VenvPy -m pip install --upgrade pip }
-Invoke-Native "torch のインストールに失敗しました" { & $VenvPy -m pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121 }
+# CPU torch is the default (D-19); another index (e.g. cu121) only via explicit GR_TORCH_INDEX.
+$TorchIndex = $env:GR_TORCH_INDEX
+if (-not $TorchIndex) { $TorchIndex = "https://download.pytorch.org/whl/cpu" }
+if ($TorchIndex.TrimEnd("/").EndsWith("/cpu")) {
+    Invoke-Native "torch のインストールに失敗しました" { & $VenvPy -m pip install torch==2.5.1+cpu torchvision==0.20.1+cpu torchaudio==2.5.1+cpu --index-url $TorchIndex }
+} else {
+    Invoke-Native "torch のインストールに失敗しました" { & $VenvPy -m pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url $TorchIndex }
+}
 Invoke-Native "llama-cpp-python のインストールに失敗しました" { & $VenvPy -m pip install "llama-cpp-python[server]==0.3.19" --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu }
 Invoke-Native "依存パッケージのインストールに失敗しました" { & $VenvPy -m pip install "transformers==5.18.0" "sentence-transformers==6.1.0" "huggingface_hub>=1.31,<2" fastapi uvicorn psutil pyyaml requests }
 # Sparse (SPLADE) tokenizer deps: sdist-only unidic-lite (built from source; binary-only mode must not be used).
@@ -214,6 +240,7 @@ $UpdateBat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPo
 [System.IO.File]::WriteAllText("$INSTALL_DIR\update_georhizome.bat", $UpdateBat, $Utf8NoBom)
 
 # 11. Desktop shortcuts
+if (-not $CI) {
 Write-Host "[STEP] デスクトップにショートカットを作成しています..." -ForegroundColor Gray
 $WshShell = New-Object -comObject WScript.Shell
 $DesktopPath = [System.Environment]::GetFolderPath('Desktop')
@@ -225,15 +252,20 @@ $UpdateShortcut = $WshShell.CreateShortcut("$DesktopPath\Update GeoRhizome AI.ln
 $UpdateShortcut.TargetPath = "$INSTALL_DIR\update_georhizome.bat"
 $UpdateShortcut.WorkingDirectory = "$INSTALL_DIR"
 $UpdateShortcut.Save()
+}
 
 # 12. Container image
 Write-Host "[STEP] クラスタの初期化とコンテナのダウンロードを開始します..." -ForegroundColor Gray
 Set-Location $INSTALL_DIR
-Invoke-Native "docker compose pull に失敗しました" { docker compose pull }
+if (-not $CI) {
+    Invoke-Native "docker compose pull に失敗しました" { docker compose pull }
+}
 
 Write-Host "------------------------------------------------------------" -ForegroundColor Cyan
 Write-Host "[SUCCESS] GeoRhizome AI のインストールが正常に完了しました。" -ForegroundColor Green
 Write-Host "[INFO] デスクトップの「GeoRhizome AI」アイコンから起動できます！" -ForegroundColor Yellow
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "Press any key to exit..." -ForegroundColor Cyan
-$null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
+if (-not $CI) {
+    Write-Host "Press any key to exit..." -ForegroundColor Cyan
+    $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
+}

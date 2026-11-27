@@ -174,6 +174,11 @@ async function main() {
       result.ja_ratio = g.jaRatio;
       const text = chunks.map((c) => c.textResponse || "").join("");
       console.log(`answer excerpt: ${text.slice(0, 200)}`);
+      result.answer_text = text.slice(0, 3000);
+      const closing = chunks.filter((c) => c && c.close === true).pop();
+      result.source_snippets = (closing?.sources || [])
+        .slice(0, 3)
+        .map((x) => String(x?.text ?? "").slice(0, 400));
     }
     if (!g.ok) {
       allOk = false;

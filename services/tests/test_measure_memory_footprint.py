@@ -230,3 +230,23 @@ def test_summarize_private():
     r = m.summarize([{"swap_mb": 1.0, "rss": {}, "private": {"chat": 5.0}},
                      {"swap_mb": 1.0, "rss": {}, "private": {"chat": 9.0}}])
     assert r["peak_private_mb"] == {"chat": 9.0}
+
+
+def test_driver_deadline():
+    assert m.driver_deadline(100.0, 600.0, 30.0) == 670.0
+    assert m.driver_deadline(0.0, 60.0) == 60.0 - m.DRIVER_GRACE_DEFAULT_S
+
+
+def test_gate_driver_overran_fails():
+    v, r = m.gate_verdict("new", 0, 0, 10.0, {"passed": True}, driver_overran=True)
+    assert v == "FAIL" and "driver exceeded --duration" in r
+
+
+def test_request_snapshot_and_table(monkeypatch):
+    monkeypatch.setattr(m, "read_swap_mb", lambda: 7.0)
+    monkeypatch.setattr(m, "read_rss_mb", lambda ports: {"chat": 100.0, "sparse": None})
+    a = m.request_snapshot({"chat": 1}, 0, "before")
+    b = m.request_snapshot({"chat": 1}, 0, "after")
+    assert a["req_idx"] == 0 and a["phase"] == "before" and b["phase"] == "after" and a["swap_mb"] == 7.0
+    t = m.format_request_table([a, b])
+    assert any("| 0 | before | 100 | - | 7 |" in line for line in t)

@@ -301,6 +301,39 @@ def read_rss_mb(ports: Dict[str, int]) -> Dict[str, Optional[float]]:
     return out
 
 
+DRIVER_GRACE_DEFAULT_S = 30.0
+
+
+def driver_deadline(start: float, duration_s: float, grace_s: float = DRIVER_GRACE_DEFAULT_S) -> float:
+    """Monotonic time after which the driver issues no new request (start+duration-grace)."""
+    return start + duration_s - grace_s
+
+
+def request_snapshot(
+    ports: Dict[str, int], req_idx: int, phase: str, kind: str = "rerank"
+) -> Dict[str, Any]:
+    """RSS per service + swap/pagefile MB, tagged for the per-request table."""
+    try:
+        swap = read_swap_mb()
+    except Exception:
+        swap = None
+    return {"req_idx": req_idx, "phase": phase, "kind": kind, "rss": read_rss_mb(ports), "swap_mb": swap}
+
+
+def format_request_table(snaps: List[Dict[str, Any]]) -> List[str]:
+    if not snaps:
+        return []
+    names = sorted({k for s in snaps for k in s["rss"]})
+    out = ["", "Per-request snapshots (RSS MB per service, swap/pagefile MB):", "",
+           "| req_idx | phase | " + " | ".join(names) + " | swap MB |",
+           "|--:|:--|" + "---:|" * (len(names) + 1)]
+    for s in snaps:
+        cells = ["-" if s["rss"].get(n) is None else f"{s['rss'][n]:.0f}" for n in names]
+        sw = "-" if s["swap_mb"] is None else f"{s['swap_mb']:.0f}"
+        out.append(f"| {s['req_idx']} | {s['phase']} | " + " | ".join(cells) + f" | {sw} |")
+    return out
+
+
 def read_private_mb(pid: Optional[int]) -> Optional[float]:
     """Private bytes (USS) in MB on win32; None elsewhere or on failure."""
     if sys.platform != "win32" or not pid:
@@ -483,20 +516,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception:
         pass
     n_cand = pick_candidate_count(pre_health, cfgr)
+    deadline = driver_deadline(t_start, args.duration) if args.duration > 0 else None
+    hard_end = t_start + args.duration if args.duration > 0 else None
+    driver_overran = False
+    req_snaps: List[Dict[str, Any]] = []
+
+    def _tmo(base_s: float) -> float:
+        # Cap an in-flight request at the --duration window end (at least 1 s).
+        return base_s if hard_end is None else min(base_s, max(1.0, hard_end - time.monotonic()))
+
     for i, q in enumerate(queries):
+        if deadline is not None and time.monotonic() >= deadline:
+            driver_overran = True  # no new requests past the deadline
+            break
         body = {"query": q, "candidates": build_candidates(n_cand, i)}
         is_cold = i == 0
         limit = cold_ms if is_cold else timeout_ms
+        req_snaps.append(request_snapshot(ports, i, "before"))
         try:
-            status, ms = _post_json(url, body, limit / 1000.0 + 5)
+            status, ms = _post_json(url, body, _tmo(limit / 1000.0 + 5))
             if status != 200 or ms > limit:
                 script_fail += 1
         except Exception:
             script_fail += 1
+            req_snaps.append(request_snapshot(ports, i, "after"))
+            if hard_end is not None and time.monotonic() >= hard_end:
+                driver_overran = True
+                break
             continue
+        req_snaps.append(request_snapshot(ports, i, "after"))
         try:
             s_status, s_ms = _post_json(
-                spr + "/v1/sparse/encode", {"input": q}, sp_timeout_ms / 1000.0 + 5
+                spr + "/v1/sparse/encode", {"input": q}, _tmo(sp_timeout_ms / 1000.0 + 5)
             )
             if s_status != 200 or s_ms > sp_timeout_ms:
                 script_fail += 1
@@ -510,6 +561,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             pass  # discarded warm-up
         else:
             warm.append(ms)
+    if hard_end is not None and time.monotonic() > hard_end + 1:
+        driver_overran = True
+    # Idle-unload wait below starts only after the driver loop has exited.
     while time.monotonic() - t_start < args.duration:
         time.sleep(1)
     time.sleep(2)
@@ -606,6 +660,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"- Node-log fallbacks: {node_fb if node_fb is not None else 'node-side fallbacks not measured'}",
         f"- Total fallbacks: {total_fb}",
     ]
+    lines.append(f"- Driver overran --duration: {driver_overran}")
+    lines += format_request_table(req_snaps)
     lines.append(f"- Wait-unload budget s: {args.wait_unload_max:.0f}")
     if after_rss is not None:
         lines += [
@@ -628,7 +684,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         verdict, reasons = gate_verdict(
             args.label, node_fb, total_fb, growth, emb_health.get("selftest"),
             rss_return_ok=rss_ok, limit_mb=limit_mb,
-            emb_device=emb_health.get("device"),
+            emb_device=emb_health.get("device"), driver_overran=driver_overran,
         )
         lines.append(
             f"\nGate verdict: {verdict} (swap growth {growth} MB, fallbacks {total_fb})"

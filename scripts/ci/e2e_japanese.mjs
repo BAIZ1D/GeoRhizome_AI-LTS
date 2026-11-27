@@ -154,9 +154,11 @@ async function main() {
     const err = String(upJson?.error ?? "");
     const codes = err.match(/UPLOAD_E_[A-Z_]+/g) || [];
     console.error(
-      `upload failed HTTP ${upRes.status} codes=${codes.join(",") || "none"}`
+      `upload failed HTTP ${upRes.status} codes=${codes.join(",") || "none"} error=${err.slice(0, 300)}`
     );
-    result.reasons.push(`upload failed (HTTP ${upRes.status})`);
+    result.reasons.push(
+      `upload failed (HTTP ${upRes.status}): ${err.slice(0, 300)}`
+    );
     finish(1);
   }
 

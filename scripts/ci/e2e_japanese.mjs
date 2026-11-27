@@ -57,8 +57,10 @@ async function waitOnline() {
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) return;
-    } catch {
-      /* not up yet */
+    } catch (e) {
+      console.log(
+        `[e2e] ping failed: ${e?.name}: ${e?.message} cause=${e?.cause?.code ?? e?.cause ?? ""}`
+      );
     }
     await sleep(3000);
   }

@@ -114,7 +114,7 @@ Write-Host "[STEP] インストールディレクトリを構成しています.
 Write-Host "[STEP] ソースコードをダウンロードしています..." -ForegroundColor Gray
 if ($env:GR_LOCAL_SOURCE -and (Test-Path $env:GR_LOCAL_SOURCE)) {
     # Local checkout instead of downloading main from GitHub (CI / offline).
-    & robocopy $env:GR_LOCAL_SOURCE $SourceDir /E /XD ".git" "node_modules" ".venv" ".claude" "models" /NFL /NDL /NJH /NJS /NP
+    & robocopy $env:GR_LOCAL_SOURCE $SourceDir /E /XD ".git" "node_modules" ".venv" ".claude" "$env:GR_LOCAL_SOURCE\models" /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { Fail "ローカルソースのコピーに失敗しました (robocopy exit code $LASTEXITCODE)" }
     $global:LASTEXITCODE = 0
 } else {

@@ -1,0 +1,147 @@
+name: windows-cpu-e2e
+
+# Phase 16: Windows CPU-only end-to-end (windows-2025 = 4 vCPU / 16 GB).
+# No secrets; repo and GHCR are public. Triggers limited to manual + one test branch.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/windows-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-cpu-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-cpu-e2e:
+    runs-on: windows-2025
+    # Budget (minutes): install 25 + node setup 10 + service start/cold LLM load 15
+    # + E2E (cold + 8 warm) 10 + measure 20 (--duration 1200) + unload wait 25
+    # (--wait-unload-max 1500) + teardown/artifacts 5 = 110, plus 40 slack.
+    # timeout-minutes: 150
+    timeout-minutes: 150
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - name: Enable git long paths
+        shell: powershell
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: georhizome-ai-source/.nvmrc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cache\huggingface\hub
+            ~\.georhizome\storage\models
+          key: ${{ runner.os }}-models-${{ hashFiles('config/app_config.json') }}-v1
+
+      - name: Install (installers/install.ps1, CI mode)
+        shell: powershell
+        env:
+          GR_CI: "1"
+          GR_LOCAL_SOURCE: ${{ github.workspace }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installers\install.ps1
+
+      - name: Verify CPU torch
+        shell: powershell
+        run: |
+          $py = Join-Path $env:USERPROFILE '.georhizome\source\.venv\Scripts\python.exe'
+          & $py -c "import sys,torch; v=torch.__version__; print(v, torch.cuda.is_available()); sys.exit(0 if (v.endswith('+cpu') and not torch.cuda.is_available()) else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'torch is not a CPU build' }
+
+      - name: Setup node deps
+        shell: powershell
+        run: scripts\ci\windows\setup_node.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      - name: Apply native env
+        shell: powershell
+        run: scripts\ci\windows\apply_native_env.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      - name: Start services
+        shell: powershell
+        run: scripts\ci\windows\start_services.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      - name: E2E (Japanese upload + grounded chat)
+        shell: powershell
+        run: node scripts/ci/e2e_japanese.mjs --base http://127.0.0.1:3001 --warm-requests 8 --out e2e.json
+
+      - name: Assert native OCR path (no asPDF fallback)
+        shell: powershell
+        run: |
+          $logs = Join-Path $env:USERPROFILE '.georhizome\logs'
+          $files = Get-ChildItem $logs -Filter 'collector.*' -ErrorAction SilentlyContinue
+          $txt = ($files | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue }) -join "`n"
+          if ($txt -match 'MarkItDown \+ Tesseract OCR pipeline failed' -or $txt -match 'Falling back') {
+            throw 'asPDF fell back from the MarkItDown OCR pipeline'
+          }
+          if ($txt -notmatch 'Attempting conversion via MarkItDown') {
+            throw 'collector log lacks the MarkItDown conversion attempt'
+          }
+
+      - name: Capture reranker metadata
+        shell: powershell
+        run: |
+          $root = Join-Path $env:USERPROFILE '.georhizome\source'
+          $h = Invoke-RestMethod -Uri 'http://127.0.0.1:8001/health' -TimeoutSec 30
+          $cfg = Get-Content (Join-Path $root 'config\app_config.json') -Raw | ConvertFrom-Json
+          $meta = [ordered]@{
+            tier            = $h.tier
+            device          = $h.device
+            precision       = $h.precision
+            batch_size      = $h.batch_size
+            candidate_count = $h.candidate_count
+            timeout_ms      = $cfg.reranker.timeout_ms
+          }
+          $meta | ConvertTo-Json | Set-Content -Encoding utf8 rerank_meta.json
+          Get-Content rerank_meta.json
+
+      - name: Measure memory / rerank latency
+        id: measure
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $py = Join-Path $env:USERPROFILE '.georhizome\source\.venv\Scripts\python.exe'
+          $nodeLog = Join-Path $env:USERPROFILE '.georhizome\logs\node-server.out'
+          & $py scripts/measure_memory_footprint.py --label new --node-log $nodeLog --duration 1200 --wait-unload-max 1500 --out docs/eval/16-WINDOWS-CPU-E2E.md
+          exit $LASTEXITCODE
+
+      - name: Summary (reranker warm p95 vs timeout_ms)
+        if: always()
+        shell: powershell
+        run: |
+          $meta = Get-Content rerank_meta.json -Raw -ErrorAction SilentlyContinue
+          $rep = 'docs/eval/16-WINDOWS-CPU-E2E.md'
+          $p95 = if (Test-Path $rep) { Select-String -Path $rep -Pattern 'Warm rerank p95' | ForEach-Object { $_.Line } } else { 'report missing' }
+          $lines = @('## Windows CPU E2E', '', "measure step outcome: ${{ steps.measure.outcome }}", '', $p95, '', '```json', $meta, '```')
+          $lines | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ('${{ steps.measure.outcome }}' -ne 'success') { Write-Output '::error::measurement gates failed (see report artifact)'; exit 1 }
+
+      - name: Teardown and assert ports free
+        if: always()
+        shell: powershell
+        run: scripts\ci\windows\stop_and_assert.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-cpu-e2e
+          if-no-files-found: warn
+          path: |
+            e2e.json
+            rerank_meta.json
+            docs/eval/16-WINDOWS-CPU-E2E.md
+            ~\.georhizome\logs\*

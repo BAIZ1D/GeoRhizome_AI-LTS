@@ -134,6 +134,13 @@ jobs:
         shell: powershell
         run: scripts\ci\windows\stop_and_assert.ps1 -Root "$env:USERPROFILE\.georhizome\source"
 
+      - name: Collect service logs into workspace
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          Copy-Item "$env:USERPROFILE\.georhizome\logs\*" ci-logs -Force -ErrorAction SilentlyContinue
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -144,4 +151,4 @@ jobs:
             e2e.json
             rerank_meta.json
             docs/eval/16-WINDOWS-CPU-E2E.md
-            ~\.georhizome\logs\*
+            ci-logs/*

@@ -14,6 +14,10 @@ const fileUploadStorage = multer.diskStorage({
       process.env.NODE_ENV === "development"
         ? path.resolve(__dirname, `../../../collector/hotdir`)
         : path.resolve(process.env.STORAGE_DIR, `../../collector/hotdir`);
+    // hotdir is gitignored, so a fresh native (non-Docker) install does not have it.
+    try {
+      fs.mkdirSync(uploadOutput, { recursive: true });
+    } catch {}
     cb(null, uploadOutput);
   },
   filename: function (_, file, cb) {
@@ -34,6 +38,10 @@ const fileAPIUploadStorage = multer.diskStorage({
       process.env.NODE_ENV === "development"
         ? path.resolve(__dirname, `../../../collector/hotdir`)
         : path.resolve(process.env.STORAGE_DIR, `../../collector/hotdir`);
+    // hotdir is gitignored, so a fresh native (non-Docker) install does not have it.
+    try {
+      fs.mkdirSync(uploadOutput, { recursive: true });
+    } catch {}
     cb(null, uploadOutput);
   },
   filename: function (_, file, cb) {

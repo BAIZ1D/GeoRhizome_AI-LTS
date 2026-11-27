@@ -157,6 +157,10 @@ function writeToServerDocuments({
 async function wipeCollectorStorage() {
   const cleanHotDir = new Promise((resolve) => {
     const directory = path.resolve(__dirname, "../../hotdir");
+    // hotdir is gitignored: create it on fresh native installs.
+    try {
+      fs.mkdirSync(directory, { recursive: true });
+    } catch {}
     fs.readdir(directory, (err, files) => {
       if (err) return resolve();
 
@@ -172,6 +176,9 @@ async function wipeCollectorStorage() {
 
   const cleanTmpDir = new Promise((resolve) => {
     const directory = path.resolve(__dirname, "../../storage/tmp");
+    try {
+      fs.mkdirSync(directory, { recursive: true });
+    } catch {}
     fs.readdir(directory, (err, files) => {
       if (err) return resolve();
 

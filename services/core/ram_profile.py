@@ -139,7 +139,9 @@ def llm_cli_args(profile: Dict[str, Any], degrade: bool = False) -> List[str]:
     kv = profile.get("kv_cache_type")
     if kv is not None and kv not in KV_TYPES:
         raise ValueError(f"kv_cache_type {kv!r} not in {sorted(KV_TYPES)}")
-    args: List[str] = ["--n_ctx", str(n_ctx)]
+    # llama_cpp.server defaults logits_all=True: an n_ctx x n_vocab float32 array
+    # (8192 x 151936 = 4.6 GB, 16384 = 9.3 GB). Nothing here uses logprobs.
+    args: List[str] = ["--n_ctx", str(n_ctx), "--logits_all", "False"]
     if degrade:
         return args
     flash = bool(profile.get("flash_attn"))

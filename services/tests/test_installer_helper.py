@@ -79,12 +79,12 @@ def test_llm_args_low_and_high(tmp_config_dir, monkeypatch, capsys):
     _mock_ram(monkeypatch, 8.0)
     assert gs.cmd_llm_args() == 0
     out = capsys.readouterr().out.strip()
-    assert out == "--n_ctx 8192 --type_k 8 --type_v 8 --flash_attn True"
+    assert out == "--n_ctx 8192 --logits_all False --type_k 8 --type_v 8 --flash_attn True"
     gs.cmd_llm_args(degrade=True)
-    assert capsys.readouterr().out.strip() == "--n_ctx 8192"
+    assert capsys.readouterr().out.strip() == "--n_ctx 8192 --logits_all False"
     _mock_ram(monkeypatch, 16.0)
     gs.cmd_llm_args()
-    assert capsys.readouterr().out.strip() == "--n_ctx 16384"
+    assert capsys.readouterr().out.strip() == "--n_ctx 16384 --logits_all False"
 
 
 def test_write_env_and_migrate_token_budget(tmp_config_dir, tmp_path, monkeypatch):

@@ -47,12 +47,12 @@ def test_wide_candidate_fixed_point(cfg):
 
 def test_cli_args_q8(cfg):
     p = rp.resolve_profile(8.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p) == ["--n_ctx", "8192", "--type_k", "8", "--type_v", "8", "--flash_attn", "True"]
+    assert rp.llm_cli_args(p) == ["--n_ctx", "8192", "--logits_all", "False", "--type_k", "8", "--type_v", "8", "--flash_attn", "True"]
 
 
 def test_cli_args_default(cfg):
     p = rp.resolve_profile(16.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p) == ["--n_ctx", "16384"]
+    assert rp.llm_cli_args(p) == ["--n_ctx", "16384", "--logits_all", "False"]
 
 
 def test_type_v_never_without_flash():
@@ -62,7 +62,7 @@ def test_type_v_never_without_flash():
 
 def test_degrade_keeps_n_ctx(cfg):
     p = rp.resolve_profile(8.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p, degrade=True) == ["--n_ctx", "8192"]
+    assert rp.llm_cli_args(p, degrade=True) == ["--n_ctx", "8192", "--logits_all", "False"]
 
 
 @pytest.mark.parametrize("kv,n", [("q4_0", 8192), ("q8_0; rm", 8192), (None, 512), (None, 999999), (None, "8192")])

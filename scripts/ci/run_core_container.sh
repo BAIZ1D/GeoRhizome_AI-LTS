@@ -112,6 +112,8 @@ wait_http chat http://127.0.0.1:8003/v1/models 600
 # Runner uid differs from the image's uid 1000; open the bind mounts for CI.
 chmod -R a+rwX "$GR/storage"
 chmod a+rw "$SERVER_ENV"
+# config/*.json are written 0600 by the host helper; the container uid must read them.
+chmod -R a+rX "$SRC/config"
 docker run -d --name georhizome-core \
   --network host --add-host host.docker.internal:127.0.0.1 \
   -v "$GR/storage:/app/server/storage" \

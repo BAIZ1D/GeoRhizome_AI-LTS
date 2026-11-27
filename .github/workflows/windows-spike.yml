@@ -53,11 +53,13 @@ jobs:
             cmd /c 'timeout /t 1 < nul'
             $to = $LASTEXITCODE
             $p = Start-Process cmd -ArgumentList '/c pause < nul' -PassThru -NoNewWindow
+            $null = $p.Handle
             $done = $p.WaitForExit(20000)
             if (-not $done) { $p.Kill() }
             $r = @{probe="2_timeout_pause"; timeout_t_errorlevel=$to; pause_exited_within_20s=$done; pause_exitcode=$(if($done){$p.ExitCode}else{$null})}
           } catch { $r = @{probe="2_timeout_pause"; error="$_"} }
           Add-Content $env:SPIKE ($r | ConvertTo-Json -Compress)
+          exit 0
 
       - name: "Probe 3 - PS 5.1 RawUI.ReadKey with redirected stdin (A1)"
         shell: powershell
@@ -65,7 +67,8 @@ jobs:
         run: |
           $cmd = 'try { $k = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown"); "returned" } catch { "threw: " + $_.Exception.GetType().FullName + ": " + $_.Exception.Message }'
           $out = "$env:RUNNER_TEMP\p3.out"
-          $p = Start-Process powershell -ArgumentList '-NoProfile','-Command',$cmd -PassThru -NoNewWindow -RedirectStandardOutput $out
+          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-EncodedCommand',$enc -PassThru -NoNewWindow -RedirectStandardOutput $out
           $done = $p.WaitForExit(20000)
           if (-not $done) { $p.Kill() }
           $txt = if (Test-Path $out) { (Get-Content $out -Raw) } else { "" }
@@ -108,6 +111,7 @@ jobs:
           $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
           $g = (git config --system --get core.longpaths) 2>&1 | Out-String
           Add-Content $env:SPIKE (@{probe="7_longpaths"; LongPathsEnabled=$v; git_system_longpaths="$g".Trim()} | ConvertTo-Json -Compress)
+          exit 0
 
       - name: "Probe 8a - cmd step launches start /b ping -n 30 and exits (A3)"
         shell: cmd
@@ -126,6 +130,7 @@ jobs:
           $empty = "$env:RUNNER_TEMP\empty.txt"; New-Item $empty -ItemType File -Force | Out-Null
           $sw = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process cmd -ArgumentList '/c timeout /t 1' -RedirectStandardInput $empty -RedirectStandardOutput "$env:RUNNER_TEMP\p8.out" -PassThru
+          $null = $p.Handle
           $done = $p.WaitForExit(20000)
           if (-not $done) { $p.Kill() }
           Add-Content $env:SPIKE (@{probe="8_start_b_inheritance"; step8a_total_seconds_to_here=[math]::Round($elapsed,1); step_returned_before_ping_finished=($elapsed -lt 25); redirected_stdin_timeout_exited=$done; redirected_stdin_timeout_exitcode=$(if($done){$p.ExitCode}else{$null}); redirected_stdin_seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)} | ConvertTo-Json -Compress)

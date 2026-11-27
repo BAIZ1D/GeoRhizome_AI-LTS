@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# CI-only (ubuntu runner): run the freshly built georhizome-core:ci image against
+# native host Python services and drive the Japanese E2E against it.
+# NEVER run locally (D-14): heavy installs and model downloads belong on the runner.
+#
+# D-15 exception (CI-only): the container runs with `--network host` and
+# `--add-host host.docker.internal:127.0.0.1` so the UNCHANGED shipped URLs
+# (host.docker.internal in server/.env and config/app_config.json) resolve to the
+# runner loopback, where the services listen on 127.0.0.1. No shipped file is
+# modified; CLAUDE.md's ban on 127.0.0.1 as a container->host URL still holds for
+# shipped code/config.
+#
+# No registry credentials are used: the image is built locally (load: true).
+set -euo pipefail
+
+REPO="$(builtin cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+IMAGE="${GR_CORE_IMAGE:-georhizome-core:ci}"
+GR="$HOME/.georhizome"
+SRC="$GR/source"
+MODELS_DIR="$GR/storage/models"
+LOGS="$GR/logs"
+OUT_DIR="${GR_CORE_OUT_DIR:-$REPO}"
+PORTS="8000 8001 8002 8003 8004"
+
+mkdir -p "$SRC" "$MODELS_DIR" "$LOGS" "$GR/storage/hotdir" "$GR/storage/outputs"
+
+kill_port() {
+  # shellcheck disable=SC2046
+  lsof -ti:"$1" 2> /dev/null | xargs -r kill -9 2> /dev/null || true
+}
+
+cleanup() {
+  rc=$?
+  docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true
+  docker rm -f georhizome-core > /dev/null 2>&1 || true
+  for p in $PORTS; do kill_port "$p"; done
+  exit "$rc"
+}
+trap cleanup EXIT
+
+wait_http() { # name url deadline_seconds
+  local name="$1" url="$2" deadline="$3" i
+  for ((i = 0; i < deadline; i += 5)); do
+    if curl -fsS -m 5 -o /dev/null "$url"; then
+      echo "[OK] $name ready ($url)"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "[FAIL] $name not ready within ${deadline}s ($url)" >&2
+  for f in "$LOGS"/*.log; do
+    [ -f "$f" ] && { echo "--- tail $f"; tail -n 40 "$f"; }
+  done
+  docker logs --tail 60 georhizome-core 2>&1 || true
+  return 1
+}
+
+# 1. Installed-style source copy (mirrors install.sh layout; keeps the checkout clean).
+rsync -a --delete --exclude '.git' --exclude 'node_modules' --exclude '.venv' \
+  --exclude 'georhizome-ai-source/frontend/dist' "$REPO"/ "$SRC"/
+rm -rf "$SRC/models"
+ln -s "$MODELS_DIR" "$SRC/models"
+
+# 2. venv + CPU torch + pinned packages (pin list read from the parity checker, not retyped).
+PYTHON_BIN="$(command -v python3.12 || command -v python3)"
+"$PYTHON_BIN" -m venv "$SRC/.venv"
+VPY="$SRC/.venv/bin/python3"
+"$VPY" -m pip install --upgrade pip
+"$VPY" -m pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 \
+  --index-url https://download.pytorch.org/whl/cpu
+"$VPY" -m pip install "llama-cpp-python[server]==0.3.19" --only-binary llama-cpp-python \
+  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+mapfile -t OTHER_PINS < <(python3 - "$REPO/scripts" << 'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import check_installer_parity as c
+for p in c.PINS:
+    if not p.startswith(("torch", "llama-cpp-python")):
+        print(p)
+PY
+)
+"$VPY" -m pip install "${OTHER_PINS[@]}" fastapi uvicorn psutil pyyaml
+
+# 3. Env file for the container (shipped host.docker.internal URLs, unchanged) + models.
+HELPER="$SRC/installers/georhizome_setup.py"
+SERVER_ENV="$SRC/georhizome-ai-source/server/.env"
+"$VPY" "$HELPER" write-env --env "$SERVER_ENV"
+"$VPY" "$HELPER" migrate --env "$SERVER_ENV"
+"$VPY" "$HELPER" download --models-dir "$MODELS_DIR"
+
+# 4. Native services on 127.0.0.1 (as start_georhizome.command).
+(builtin cd "$GR" && {
+  nohup "$VPY" "$SRC/services/local_bge_server.py" > "$LOGS/bge.log" 2>&1 &
+  nohup "$VPY" "$SRC/services/local_reranker_server.py" > "$LOGS/reranker.log" 2>&1 &
+  nohup "$VPY" "$SRC/services/local_sparse_server.py" > "$LOGS/sparse.log" 2>&1 &
+  nohup "$VPY" "$SRC/services/hardware_server.py" > "$LOGS/hardware.log" 2>&1 &
+  LLM_PATH="$("$VPY" "$HELPER" llm-path --models-dir "$MODELS_DIR")"
+  LLM_ARGS="$("$VPY" "$HELPER" llm-args)"
+  # shellcheck disable=SC2086  # fixed allow-listed flags from the helper
+  nohup "$VPY" -m llama_cpp.server --model "$LLM_PATH" $LLM_ARGS --n_gpu_layers -1 \
+    --port 8003 --host 127.0.0.1 > "$LOGS/chat.log" 2>&1 &
+})
+wait_http embedder http://127.0.0.1:8000/health 300
+wait_http reranker http://127.0.0.1:8001/health 300
+wait_http sparse http://127.0.0.1:8004/health 300
+wait_http hardware http://127.0.0.1:8002/health 300
+wait_http chat http://127.0.0.1:8003/v1/models 600
+
+# 5. Container: same mounts/env as the installed compose file; CI-only network exception (D-15).
+# Runner uid differs from the image's uid 1000; open the bind mounts for CI.
+chmod -R a+rwX "$GR/storage"
+chmod a+r "$SERVER_ENV"
+docker run -d --name georhizome-core \
+  --network host --add-host host.docker.internal:127.0.0.1 \
+  -v "$GR/storage:/app/server/storage" \
+  -v "$GR/storage/hotdir:/app/collector/hotdir" \
+  -v "$GR/storage/outputs:/app/collector/outputs" \
+  -v "$SRC/config:/config" \
+  -v "$SERVER_ENV:/app/server/.env" \
+  -e NODE_ENV=production \
+  -e STORAGE_DIR=/app/server/storage \
+  -e HARDWARE_SERVER_URL=http://host.docker.internal:8002 \
+  "$IMAGE"
+wait_http "core server" http://127.0.0.1:3001/api/ping 300
+
+# 6. OCR packages in the container (as start_georhizome.bat did; the pipeline does not need the extra package).
+docker exec georhizome-core pip3 install --break-system-packages \
+  PyMuPDF==2.2 pymupdf4llm==2.2 pytesseract==0.3.13
+
+# 7. E2E.
+node "$REPO/scripts/ci/e2e_japanese.mjs" --base http://127.0.0.1:3001 --warm-requests 3 \
+  --out "$OUT_DIR/core-e2e.json"

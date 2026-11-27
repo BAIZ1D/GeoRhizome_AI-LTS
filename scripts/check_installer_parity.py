@@ -95,7 +95,9 @@ def sparse_pins_ok(text: str) -> bool:
     pins = "fugashi==1.5.2" in text and "unidic-lite==1.0.8" in text
     no_binary = not [l for l in text.splitlines() if "only-binary" in l and ("fugashi" in l or "unidic" in l)]
     helper = re.search(r"georhizome_setup\.py\"?\s+download", text) is not None
-    return pins and no_binary and helper and not HEX40_RE.search(text) and "SPARSE_BASE_PATH" not in text
+    # The pinned tessdata_fast commit (native OCR, plan 16-07) is a legitimate 40-hex literal, not an HF revision.
+    scan = "\n".join(l for l in text.splitlines() if "tessdata_fast" not in l)
+    return pins and no_binary and helper and not HEX40_RE.search(scan) and "SPARSE_BASE_PATH" not in text
 
 
 def helper_sparse_ok(text: str) -> bool:

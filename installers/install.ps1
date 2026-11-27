@@ -194,6 +194,78 @@ Invoke-Native "llama-cpp-python のインストールに失敗しました" { & 
 Invoke-Native "依存パッケージのインストールに失敗しました" { & $VenvPy -m pip install "transformers==5.18.0" "sentence-transformers==6.1.0" "huggingface_hub>=1.31,<2" fastapi uvicorn psutil pyyaml requests }
 # Sparse (SPLADE) tokenizer deps: sdist-only unidic-lite (built from source; binary-only mode must not be used).
 Invoke-Native "形態素解析パッケージのインストールに失敗しました" { & $VenvPy -m pip install "fugashi==1.5.2" "unidic-lite==1.0.8" }
+# 7b. Native OCR (default path, D-20): per-user Tesseract + jpn/jpn_vert tessdata + pinned PyMuPDF stack.
+# Works without elevation; choco is used only when elevated and available. Pins: 16-PACKAGE-PINS.md.
+Write-Host "[STEP] ネイティブOCR (Tesseract / PyMuPDF) を構成しています..." -ForegroundColor Cyan
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$TesseractChocoVersion = "5.5.3.20260724"
+$TesseractExeUrl = "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
+$TesseractExeSha256 = "c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9"
+$TessdataBase = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd"
+$TessdataSha256 = @{
+    "jpn.traineddata"      = "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d"
+    "jpn_vert.traineddata" = "bf1e2640954691797e2dc14f38533e601b59ee37958698ae0f0b81dc6f09c71b"
+}
+
+function Test-FileSha256([string]$Path, [string]$Expected) {
+    $Actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash
+    return ($Actual -eq $Expected.ToUpper())
+}
+
+$IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$TessDir = $null
+$UserTessDir = "$env:LOCALAPPDATA\Programs\Tesseract-OCR"
+if (Test-Path "$UserTessDir\tesseract.exe") {
+    $TessDir = $UserTessDir
+} elseif ($IsElevated -and (Get-Command "choco" -ErrorAction SilentlyContinue)) {
+    Invoke-Native "Tesseract (choco) のインストールに失敗しました" { choco install tesseract --version $TesseractChocoVersion -y --no-progress }
+    $TessDir = "$env:ProgramFiles\Tesseract-OCR"
+} else {
+    $TessInstaller = "$INSTALL_DIR\tesseract-setup.exe"
+    Invoke-WebRequest -Uri $TesseractExeUrl -OutFile $TessInstaller -UseBasicParsing
+    if (-not (Test-FileSha256 $TessInstaller $TesseractExeSha256)) {
+        Remove-Item $TessInstaller -Force
+        Fail "Tesseract インストーラの SHA256 が一致しません。"
+    }
+    # /D must be the last argument; per-user directory, no UAC prompt.
+    $Proc = Start-Process -FilePath $TessInstaller -ArgumentList @("/S", "/D=$UserTessDir") -Wait -PassThru
+    Remove-Item $TessInstaller -Force
+    if ($Proc.ExitCode -ne 0) { Fail "Tesseract のインストールに失敗しました (exit code $($Proc.ExitCode))。管理者権限なしでは実行できない可能性があります。" }
+    $TessDir = $UserTessDir
+}
+if (-not (Test-Path "$TessDir\tesseract.exe")) { Fail "tesseract.exe が見つかりません: $TessDir" }
+
+$TessdataDir = "$INSTALL_DIR\tessdata"
+New-Item -ItemType Directory -Force -Path $TessdataDir | Out-Null
+foreach ($Name in $TessdataSha256.Keys) {
+    $Dest = "$TessdataDir\$Name"
+    if (-not ((Test-Path $Dest) -and (Test-FileSha256 $Dest $TessdataSha256[$Name]))) {
+        Invoke-WebRequest -Uri "$TessdataBase/$Name" -OutFile $Dest -UseBasicParsing
+        if (-not (Test-FileSha256 $Dest $TessdataSha256[$Name])) {
+            Remove-Item $Dest -Force
+            Fail "$Name の SHA256 が一致しません。"
+        }
+    }
+}
+
+# Environment: process + User scope only (never Machine).
+$env:TESSDATA_PREFIX = $TessdataDir
+[Environment]::SetEnvironmentVariable("TESSDATA_PREFIX", $TessdataDir, "User")
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $UserPath) { $UserPath = "" }
+if (($UserPath -split ";") -notcontains $TessDir) {
+    [Environment]::SetEnvironmentVariable("Path", ($UserPath.TrimEnd(";") + ";" + $TessDir), "User")
+}
+if (($env:PATH -split ";") -notcontains $TessDir) { $env:PATH = "$TessDir;$env:PATH" }
+if ($env:GITHUB_ENV) { Add-Content -Path $env:GITHUB_ENV -Value "TESSDATA_PREFIX=$TessdataDir" }
+if ($env:GITHUB_PATH) { Add-Content -Path $env:GITHUB_PATH -Value $TessDir }
+
+$Langs = (& "$TessDir\tesseract.exe" --list-langs 2>&1) | Out-String
+if ($LASTEXITCODE -ne 0) { Fail "tesseract --list-langs に失敗しました (exit code $LASTEXITCODE)" }
+if (($Langs -notmatch "(?m)^jpn\s*$") -or ($Langs -notmatch "(?m)^jpn_vert\s*$")) {
+    Fail "Tesseract に jpn / jpn_vert 言語データが認識されていません: $Langs"
+}
+Invoke-Native "OCR パッケージのインストールに失敗しました" { & $VenvPy -m pip install PyMuPDF==2.2 pymupdf4llm==2.2 pytesseract==0.3.13 }
 Write-Host "   ネイティブAI環境の構築が完了しました。" -ForegroundColor Green
 
 # 8. server\.env (created if missing, UTF-8 without BOM) + legacy-default migration on re-install

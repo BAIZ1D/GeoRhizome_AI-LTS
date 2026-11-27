@@ -79,8 +79,10 @@ def test_taskkill_on_all_ports():
     txt = BAT.read_text(encoding="utf-8")
     assert "taskkill /F /T /PID" in txt
     assert "LISTENING" in txt
-    for p in (8000, 8001, 8002, 8003, 8004):
-        assert re.search(rf"kill_port\s+{p}\b", txt), p
+    m = re.search(r"for %%\w in \(([\d ]+)\) do call :kill_port", txt)
+    assert m, "shutdown loop calling :kill_port missing"
+    assert m.group(1).split() == ["8000", "8001", "8002", "8003", "8004"]
+    assert re.search(r"call :kill_port 8003", txt)
 
 
 def test_parity_contract():

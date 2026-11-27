@@ -13,6 +13,7 @@ echo ============================================================
 echo   GeoRhizome AI Enterprise Edition - 起動ツール
 echo ============================================================
 cd /d "%GR%"
+if defined GR_CI del /q "%GR%\stop.flag" >nul 2>&1
 
 set "PATH=%SRC%\.venv\Lib\site-packages\torch\lib;%PATH%"
 set PYTHONIOENCODING=utf-8
@@ -42,7 +43,7 @@ for /f "delims=" %%A in ('""%PY%" "%HELPER%" llm-args %LLM_DEGRADE%"') do set "L
 start "" /b "%PY%" -m llama_cpp.server --model "%LLM_PATH%" %LLM_ARGS% --n_gpu_layers -1 --port 8003 --host 127.0.0.1 >> "%LOGS%\chat.log" 2>&1
 set /a TRIES=0
 :wait_llm
-timeout /t 2 >nul
+ping -n 3 127.0.0.1 >nul
 netstat -ano | findstr ":8003" | findstr "LISTENING" >nul
 if not errorlevel 1 goto llm_ok
 findstr /i /c:"requires flash" "%LOGS%\chat.log" >nul 2>&1
@@ -53,12 +54,12 @@ if %TRIES% lss 30 goto wait_llm
 if defined LLM_DEGRADE goto llm_dead
 findstr /i /c:"requires flash" "%LOGS%\chat.log" >nul 2>&1
 if not errorlevel 1 goto llm_degrade
-wmic process where "commandline like '%%llama_cpp.server%%'" get processid | findstr /r "[0-9]" >nul 2>&1
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*llama_cpp.server*' -and $_.ProcessId -ne $PID }) { exit 0 } else { exit 1 }" >nul 2>&1
 if errorlevel 1 goto llm_degrade
 echo [INFO] Chat LLM still loading (slow cold start on low RAM); waiting up to 180 s more
 set /a TRIES=0
 :wait_llm_slow
-timeout /t 2 >nul
+ping -n 3 127.0.0.1 >nul
 netstat -ano | findstr ":8003" | findstr "LISTENING" >nul
 if not errorlevel 1 goto llm_ok
 findstr /i /c:"requires flash" "%LOGS%\chat.log" >nul 2>&1
@@ -70,7 +71,8 @@ goto llm_done
 :llm_degrade
 echo [WARN] Chat LLM Server did not open port 8003 with quantized KV; retrying with f16 KV cache (same n_ctx).
 echo [WARN] degraded: f16 KV fallback>>"%LOGS%\chat.log"
-wmic process where "commandline like '%%llama_cpp.server%%'" call terminate >nul 2>&1
+call :kill_port 8003
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*llama_cpp.server*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 set "LLM_DEGRADE=--degrade"
 goto llm_launch
 :llm_dead
@@ -84,32 +86,43 @@ goto llm_done
 echo [SUCCESS] Chat LLM Server が起動しました。
 :llm_done
 
-docker compose up -d >> "%LOGS%\docker.log" 2>&1
-if errorlevel 1 echo [ERROR] docker compose up に失敗しました。ログ: %LOGS%\docker.log
+if not defined GR_CI docker compose up -d >> "%LOGS%\docker.log" 2>&1
+if not defined GR_CI if errorlevel 1 echo [ERROR] docker compose up に失敗しました。ログ: %LOGS%\docker.log
+if defined GR_CI goto pip_done
 set /a PIPTRIES=0
 :retry_pip
-docker exec georhizome-core pip3 install --break-system-packages PyMuPDF pymupdf4llm markitdown pytesseract >> "%LOGS%\docker.log" 2>&1
+if not defined GR_CI docker exec georhizome-core pip3 install --break-system-packages PyMuPDF pymupdf4llm markitdown pytesseract >> "%LOGS%\docker.log" 2>&1
 if not errorlevel 1 goto pip_done
 set /a PIPTRIES+=1
 if %PIPTRIES% geq 30 (
     echo [WARN] コンテナ内 OCR パッケージの導入に失敗しました。ログ: %LOGS%\docker.log
     goto pip_done
 )
-timeout /t 2 >nul
+ping -n 3 127.0.0.1 >nul
 goto retry_pip
 :pip_done
 
 echo [SUCCESS] システムが起動しました！ブラウザを開きます...
-start http://localhost:3001
+if not defined GR_CI start http://localhost:3001
 echo ------------------------------------------------------------
 echo [NOTICE] ⚠️ 注意: 終了する場合はこの画面で「Enter」キーを押してください。
-pause >nul
+if not defined GR_CI pause >nul
+if not defined GR_CI goto shutdown
+rem GR_CI: shutdown is triggered by a stop-flag file so a harness can drive the real teardown
+:wait_stop
+if exist "%GR%\stop.flag" goto stop_flag_seen
+ping -n 3 127.0.0.1 >nul
+goto wait_stop
+:stop_flag_seen
+del /q "%GR%\stop.flag" >nul 2>&1
+:shutdown
 echo [INFO] GeoRhizome AI をシャットダウンしています...
-docker compose down >> "%LOGS%\docker.log" 2>&1
-wmic process where "commandline like '%%local_bge_server.py%%'" call terminate >nul 2>&1
-wmic process where "commandline like '%%local_reranker_server.py%%'" call terminate >nul 2>&1
-wmic process where "commandline like '%%local_sparse_server.py%%'" call terminate >nul 2>&1
-wmic process where "commandline like '%%hardware_server.py%%'" call terminate >nul 2>&1
-wmic process where "commandline like '%%llama_cpp.server%%'" call terminate >nul 2>&1
+if not defined GR_CI docker compose down >> "%LOGS%\docker.log" 2>&1
+for %%P in (8000 8001 8002 8003 8004) do call :kill_port %%P
 echo [SUCCESS] システムのシャットダウンが完了しました。
-timeout /t 3 >nul
+ping -n 4 127.0.0.1 >nul
+exit /b 0
+
+:kill_port
+for /f "tokens=5" %%K in ('netstat -ano ^| findstr /r /c:":%~1 .*LISTENING"') do taskkill /F /T /PID %%K >nul 2>&1
+exit /b 0

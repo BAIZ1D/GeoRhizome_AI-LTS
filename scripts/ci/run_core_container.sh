@@ -111,7 +111,7 @@ wait_http chat http://127.0.0.1:8003/v1/models 600
 # 5. Container: same mounts/env as the installed compose file; CI-only network exception (D-15).
 # Runner uid differs from the image's uid 1000; open the bind mounts for CI.
 chmod -R a+rwX "$GR/storage"
-chmod a+r "$SERVER_ENV"
+chmod a+rw "$SERVER_ENV"
 docker run -d --name georhizome-core \
   --network host --add-host host.docker.internal:127.0.0.1 \
   -v "$GR/storage:/app/server/storage" \

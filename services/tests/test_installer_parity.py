@@ -69,3 +69,13 @@ def test_revision_equal_check():
     assert cip.revision_equal(cfg, {"sparse": [{"revision": HEX40}]})
     assert not cip.revision_equal(cfg, {"sparse": [{"revision": "b" * 40}]})
     assert not cip.revision_equal({"sparse": {}}, {"sparse": [{}]})
+
+
+def test_stale_scan_ignores_claude_dir(tmp_path):
+    stale = cip.STALE[0]
+    wt = tmp_path / ".claude" / "worktrees" / "x" / "config"
+    wt.mkdir(parents=True)
+    (wt / "model_catalog.json").write_text(stale)
+    assert cip.scan_stale_hits(str(tmp_path)) == []
+    (tmp_path / "other.json").write_text(stale)
+    assert len(cip.scan_stale_hits(str(tmp_path))) == 1

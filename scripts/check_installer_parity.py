@@ -39,7 +39,7 @@ PINS = [
     "unidic-lite==1.0.8",
 ]
 HEX40_RE = re.compile(r"\b[0-9a-f]{40}\b")
-SCAN_SKIP_DIRS = {".git", "node_modules", ".planning", "graphify-out", "__pycache__", ".venv", "data", "dist"}
+SCAN_SKIP_DIRS = {".git", "node_modules", ".planning", "graphify-out", "__pycache__", ".venv", "data", "dist", ".claude"}
 SCAN_SKIP_FILES = {
     os.path.join(REPO, "config", "model_catalog.json"),
     os.path.join(REPO, "CLAUDE.md"),
@@ -108,27 +108,32 @@ def revision_equal(cfg: dict, cat: dict) -> bool:
     return bool(rev) and rev == items[0].get("revision")
 
 
+def scan_stale_hits(root: str = REPO) -> List[str]:
+    hits = []
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SCAN_SKIP_DIRS and os.path.join(cur, d) != os.path.join(root, "ex")]
+        for fn in files:
+            p = os.path.join(cur, fn)
+            if p in SCAN_SKIP_FILES or os.path.splitext(fn)[1] not in SCAN_EXT and fn != ".env":
+                continue
+            if p == os.path.abspath(__file__) or fn == "test_installer_parity.py":
+                continue
+            try:
+                txt = _read(p)
+            except Exception:
+                continue
+            for s in STALE + [HF_LEGACY_CLI]:
+                if s in txt:
+                    hits.append(f"{os.path.relpath(p, root)}: {s}")
+    return hits
+
+
 def checks() -> List[Tuple[str, Callable[[], bool]]]:
     sh, ps = _read(SH), _read(PS1)
     both = {"install.sh": sh, "install.ps1": ps}
 
     def stale_scan() -> bool:
-        hits = []
-        for root, dirs, files in os.walk(REPO):
-            dirs[:] = [d for d in dirs if d not in SCAN_SKIP_DIRS and os.path.join(root, d) != os.path.join(REPO, "ex")]
-            for fn in files:
-                p = os.path.join(root, fn)
-                if p in SCAN_SKIP_FILES or os.path.splitext(fn)[1] not in SCAN_EXT and fn != ".env":
-                    continue
-                if p == os.path.abspath(__file__) or fn == "test_installer_parity.py":
-                    continue
-                try:
-                    txt = _read(p)
-                except Exception:
-                    continue
-                for s in STALE + [HF_LEGACY_CLI]:
-                    if s in txt:
-                        hits.append(f"{os.path.relpath(p, REPO)}: {s}")
+        hits = scan_stale_hits()
         if hits:
             print("    " + "\n    ".join(hits[:20]))
         return not hits

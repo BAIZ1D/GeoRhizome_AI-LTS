@@ -285,3 +285,30 @@ def test_low_ram_device_forces_cpu_on_mps(monkeypatch):
     assert srv._low_ram_device("mps", cfg) == "mps"
     monkeypatch.setattr(srv, "detect_ram_gb", lambda: 8.0)
     assert srv._low_ram_device("mps", dict(cfg, mps_low_ram_cpu=False)) == "mps"
+
+
+def test_resolve_revision_match_and_mismatch():
+    import local_bge_server as s
+
+    cfg = {"model_name": "org/m", "revision": "abc123"}
+    assert s.resolve_revision("org/m", cfg) == "abc123"
+    assert s.resolve_revision("other/m", cfg) is None
+    assert s.resolve_revision("org/m", {"model_name": "org/m"}) is None
+
+
+def test_constructor_gets_revision_only_for_default(srv, monkeypatch):
+    seen = []
+
+    class Rec(FakeST):
+        def __init__(self, name, device="cpu", **kw):
+            seen.append((name, kw))
+            super().__init__(name, device=device, **kw)
+
+    monkeypatch.setattr(srv, "ST_FACTORY", Rec)
+    eng = srv.engine
+    eng.cfg = {"model": "org/m", "revision": "abc123"}
+    eng._new_model("cpu")
+    eng.cfg = {"model": "swapped/m", "revision": None}
+    eng._new_model("cpu")
+    assert seen[0] == ("org/m", {"revision": "abc123"})
+    assert seen[1] == ("swapped/m", {})

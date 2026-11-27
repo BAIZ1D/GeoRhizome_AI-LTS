@@ -59,6 +59,14 @@ def _read_json(path: str) -> Dict[str, Any]:
         return {}
 
 
+def resolve_revision(model_id: str, cfg: Dict[str, Any]) -> Optional[str]:
+    """Pinned HF revision, only when model_id is the config default (D-16)."""
+    rev = (cfg or {}).get("revision")
+    if rev and model_id == (cfg or {}).get("model_name"):
+        return str(rev)
+    return None
+
+
 def load_settings(config_dir: str) -> Dict[str, Any]:
     """Resolve embedder settings from config files + env, with fallbacks."""
     cfg = _read_json(os.path.join(config_dir, "app_config.json"))
@@ -71,6 +79,7 @@ def load_settings(config_dir: str) -> Dict[str, Any]:
     model = os.getenv("EMBEDDING_MODEL_PREF", model)
     return {
         "model": model,
+        "revision": resolve_revision(model, emb),
         "chunk_size": int(os.getenv("EMBEDDING_MAX_CHUNK_LENGTH", ts.get("chunk_size", 1024))),
         "batch_size": int(os.getenv("EMBEDDING_BATCH_SIZE", emb.get("max_concurrent_chunks", 2))),
         "dimension": emb.get("dimension"),
@@ -151,7 +160,10 @@ class Engine:
         factory = ST_FACTORY
         if factory is None:
             from sentence_transformers import SentenceTransformer as factory  # lazy
-        return factory(self.cfg["model"], device=device)
+        kwargs: Dict[str, Any] = {"device": device}
+        if self.cfg.get("revision"):
+            kwargs["revision"] = self.cfg["revision"]
+        return factory(self.cfg["model"], **kwargs)
 
     # ---- lifecycle
     def ensure_loaded(self) -> None:

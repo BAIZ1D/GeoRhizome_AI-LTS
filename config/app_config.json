@@ -1,6 +1,7 @@
 {
   "embedding": {
     "model_name": "cl-nagoya/ruri-v3-310m",
+    "revision": "18b60fb8c2b9df296fb4212bb7d23ef94e579cd3",
     "dimension": 768,
     "base_url": "http://127.0.0.1:8000/v1",
     "api_key": "sk-123abc",
@@ -24,6 +25,7 @@
   "reranker": {
     "enabled": true,
     "model_name": "cl-nagoya/ruri-v3-reranker-310m",
+    "revision": "bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3",
     "base_url": "http://host.docker.internal:8001/rerank",
     "activation": "identity",
     "max_length": 512,
@@ -58,6 +60,7 @@
   "llm": {
     "model_name": "Q8_0-00001-of-00002.gguf",
     "repo_id": "webbigdata/Qwen3-0.6B_WBD",
+    "revision": "789a31e3011376f1c5f1ace071ba81f39ed20b5a",
     "filename": "Q8_0-00001-of-00002.gguf",
     "base_url": "http://127.0.0.1:8003/v1",
     "api_key": "sk-123abc",

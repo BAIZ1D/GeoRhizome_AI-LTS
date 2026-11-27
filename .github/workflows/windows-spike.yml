@@ -1,0 +1,149 @@
+name: windows-spike
+
+# One-minute probe of ASSUMED Windows runner behaviours (phase 16, plan 08).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/windows-e2e
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      SPIKE: ${{ github.workspace }}\spike.json
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "18.18.0"
+
+      - name: "Probe 1 - 0.0.0.0:8888 vs 127.0.0.1 from Node 18 fetch (R6/A4)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $js = @'
+          const http = require("http");
+          const srv = http.createServer((q, r) => r.end("ok"));
+          srv.listen(8888, "0.0.0.0", async () => {
+            const out = {};
+            for (const h of ["0.0.0.0", "127.0.0.1", "localhost"]) {
+              try {
+                const r = await fetch(`http://${h}:8888/`);
+                out[h] = { ok: r.ok, status: r.status };
+              } catch (e) {
+                out[h] = { error: String(e.cause && e.cause.code || e.code || e.message) };
+              }
+            }
+            console.log(JSON.stringify({ probe: "1_collector_0000", node: process.version, results: out }));
+            srv.close();
+          });
+          '@
+          Set-Content -Path "$env:RUNNER_TEMP\p1.js" -Value $js
+          try { node "$env:RUNNER_TEMP\p1.js" | Add-Content $env:SPIKE } catch { Add-Content $env:SPIKE (@{probe="1_collector_0000";error="$_"} | ConvertTo-Json -Compress) }
+
+      - name: "Probe 2 - cmd timeout /t and pause with NUL stdin (A2)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          try {
+            cmd /c 'timeout /t 1 < nul'
+            $to = $LASTEXITCODE
+            $p = Start-Process cmd -ArgumentList '/c pause < nul' -PassThru -NoNewWindow
+            $done = $p.WaitForExit(20000)
+            if (-not $done) { $p.Kill() }
+            $r = @{probe="2_timeout_pause"; timeout_t_errorlevel=$to; pause_exited_within_20s=$done; pause_exitcode=$(if($done){$p.ExitCode}else{$null})}
+          } catch { $r = @{probe="2_timeout_pause"; error="$_"} }
+          Add-Content $env:SPIKE ($r | ConvertTo-Json -Compress)
+
+      - name: "Probe 3 - PS 5.1 RawUI.ReadKey with redirected stdin (A1)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $cmd = 'try { $k = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown"); "returned" } catch { "threw: " + $_.Exception.GetType().FullName + ": " + $_.Exception.Message }'
+          $out = "$env:RUNNER_TEMP\p3.out"
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-Command',$cmd -PassThru -NoNewWindow -RedirectStandardOutput $out
+          $done = $p.WaitForExit(20000)
+          if (-not $done) { $p.Kill() }
+          $txt = if (Test-Path $out) { (Get-Content $out -Raw) } else { "" }
+          Add-Content $env:SPIKE (@{probe="3_readkey"; exited_within_20s=$done; output="$txt".Trim(); psversion=$PSVersionTable.PSVersion.ToString()} | ConvertTo-Json -Compress)
+
+      - name: "Probe 4/5/9 - wmic, Get-NetTCPConnection, tesseract, choco (B1, A7, A16)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $r = @{probe="4_5_9_tools"}
+          $r.wmic = [bool](Get-Command wmic -ErrorAction SilentlyContinue)
+          $r.Get_NetTCPConnection = [bool](Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)
+          $r.tesseract = [bool](Get-Command tesseract -ErrorAction SilentlyContinue)
+          $r.choco = [bool](Get-Command choco -ErrorAction SilentlyContinue)
+          $r.python = (Get-Command python -ErrorAction SilentlyContinue).Source
+          try { $r.python_version = (python --version 2>&1 | Out-String).Trim() } catch {}
+          try { $r.ncpu = $env:NUMBER_OF_PROCESSORS; $r.ram_gb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1) } catch {}
+          Add-Content $env:SPIKE ($r | ConvertTo-Json -Compress)
+
+      - name: "Probe 6 - psutil swap/rss/uss and Win32_PageFileUsage (A5, A6, A19)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          python -m pip install --disable-pip-version-check psutil
+          $py = @'
+          import json, psutil, os
+          p = psutil.Process(os.getpid())
+          mfi = p.memory_full_info()
+          print(json.dumps({"psutil": psutil.__version__, "swap": psutil.swap_memory()._asdict(), "rss": mfi.rss, "wset": getattr(mfi, "wset", None), "uss": mfi.uss, "private": getattr(mfi, "private", None), "pagefile": getattr(mfi, "pagefile", None), "virtual_memory": psutil.virtual_memory()._asdict()}))
+          '@
+          Set-Content "$env:RUNNER_TEMP\p6.py" $py
+          $ps = python "$env:RUNNER_TEMP\p6.py" | Out-String
+          $pf = Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage
+          Add-Content $env:SPIKE (@{probe="6_psutil_pagefile"; psutil_raw="$ps".Trim(); pagefile_cim=$pf} | ConvertTo-Json -Compress -Depth 4)
+
+      - name: "Probe 7 - LongPathsEnabled (A18)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
+          $g = (git config --system --get core.longpaths) 2>&1 | Out-String
+          Add-Content $env:SPIKE (@{probe="7_longpaths"; LongPathsEnabled=$v; git_system_longpaths="$g".Trim()} | ConvertTo-Json -Compress)
+
+      - name: "Probe 8a - cmd step launches start /b ping -n 30 and exits (A3)"
+        shell: cmd
+        continue-on-error: true
+        run: |
+          powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('o') | Set-Content $env:RUNNER_TEMP\p8_t0.txt"
+          start "" /b ping -n 30 127.0.0.1 > nul
+          echo launched
+
+      - name: "Probe 8b - elapsed since 8a began + Start-Process RedirectStandardInput (A3)"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $t0 = [DateTime]::Parse((Get-Content "$env:RUNNER_TEMP\p8_t0.txt").Trim()).ToUniversalTime()
+          $elapsed = ([DateTime]::UtcNow - $t0).TotalSeconds
+          $empty = "$env:RUNNER_TEMP\empty.txt"; New-Item $empty -ItemType File -Force | Out-Null
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process cmd -ArgumentList '/c timeout /t 1' -RedirectStandardInput $empty -RedirectStandardOutput "$env:RUNNER_TEMP\p8.out" -PassThru
+          $done = $p.WaitForExit(20000)
+          if (-not $done) { $p.Kill() }
+          Add-Content $env:SPIKE (@{probe="8_start_b_inheritance"; step8a_total_seconds_to_here=[math]::Round($elapsed,1); step_returned_before_ping_finished=($elapsed -lt 25); redirected_stdin_timeout_exited=$done; redirected_stdin_timeout_exitcode=$(if($done){$p.ExitCode}else{$null}); redirected_stdin_seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)} | ConvertTo-Json -Compress)
+
+      - name: Publish results
+        if: always()
+        shell: powershell
+        run: |
+          if (Test-Path $env:SPIKE) {
+            Get-Content $env:SPIKE | ForEach-Object { Write-Host $_ }
+            '```json' | Add-Content $env:GITHUB_STEP_SUMMARY
+            Get-Content $env:SPIKE | Add-Content $env:GITHUB_STEP_SUMMARY
+            '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          } else { Write-Host "no spike.json" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-json
+          path: spike.json
+          if-no-files-found: warn

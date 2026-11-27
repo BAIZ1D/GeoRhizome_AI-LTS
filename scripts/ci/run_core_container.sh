@@ -68,8 +68,10 @@ VPY="$SRC/.venv/bin/python3"
 "$VPY" -m pip install --upgrade pip
 "$VPY" -m pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 \
   --index-url https://download.pytorch.org/whl/cpu
-"$VPY" -m pip install "llama-cpp-python[server]==0.3.19" --only-binary llama-cpp-python \
-  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+# The abetlen CPU index wheel for linux_x86_64 is built against musl (libc.musl-x86_64.so.1
+# missing on glibc runners), so build the pinned sdist from source here (portable CPU build).
+CMAKE_ARGS="-DGGML_NATIVE=OFF" "$VPY" -m pip install "llama-cpp-python[server]==0.3.19" \
+  --no-binary llama-cpp-python
 mapfile -t OTHER_PINS < <(python3 - "$REPO/scripts" << 'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -103,7 +105,7 @@ SERVER_ENV="$SRC/georhizome-ai-source/server/.env"
 wait_http embedder http://127.0.0.1:8000/health 300
 wait_http reranker http://127.0.0.1:8001/health 300
 wait_http sparse http://127.0.0.1:8004/health 300
-wait_http hardware http://127.0.0.1:8002/health 300
+wait_http hardware http://127.0.0.1:8002/hardware/status 300
 wait_http chat http://127.0.0.1:8003/v1/models 600
 
 # 5. Container: same mounts/env as the installed compose file; CI-only network exception (D-15).

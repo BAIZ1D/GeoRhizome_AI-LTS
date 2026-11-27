@@ -51,10 +51,29 @@ def parse_swapusage(text: str) -> float:
 
 
 def read_swap_mb() -> Optional[float]:
+    if sys.platform == "win32":
+        import psutil
+
+        return psutil.swap_memory().used / 1048576
     if sys.platform != "darwin":
         return None
     out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=5)
     return parse_swapusage(out.stdout)
+
+
+def read_pagefile_cim_mb() -> Optional[float]:
+    """Windows-only cross-check: pagefile CurrentUsage (MB) via CIM; None elsewhere/on failure."""
+    if sys.platform != "win32":
+        return None
+    cmd = [
+        "powershell", "-NoProfile", "-Command",
+        "(Get-CimInstance Win32_PageFileUsage | Measure-Object CurrentUsage -Sum).Sum",
+    ]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=10, shell=False)
+        return float(out.stdout.strip())
+    except Exception:
+        return None
 
 
 def count_fallbacks(log_text: str) -> int:
@@ -83,18 +102,48 @@ def summarize(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
         for name, v in s.get("rss", {}).items():
             if v is not None and v > peak.get(name, 0.0):
                 peak[name] = v
+    peak_private: Dict[str, float] = {}
+    for s in samples:
+        for name, v in (s.get("private") or {}).items():
+            if v is not None and v > peak_private.get(name, 0.0):
+                peak_private[name] = v
     swaps = [s["swap_mb"] for s in samples if s.get("swap_mb") is not None]
     start = swaps[0] if swaps else None
     end = swaps[-1] if swaps else None
     peak_swap = max(swaps) if swaps else None
     growth = (peak_swap - start) if (peak_swap is not None and start is not None) else None
-    return {"peak_rss_mb": peak, "swap_start_mb": start, "swap_end_mb": end,
+    return {"peak_rss_mb": peak, "peak_private_mb": peak_private, "swap_start_mb": start, "swap_end_mb": end,
             "swap_peak_mb": peak_swap, "swap_growth_mb": growth}
 
 
 # 8 GB M1 with Docker Desktop (4 GB VM) up: settled re-run grew 2002 MB with
 # no user-visible lag; 1024 was a test placeholder.
-SWAP_GROWTH_LIMIT_MB = 3072
+SWAP_GROWTH_LIMIT_LOW_MB = 3072
+# D-21: >= high-tier RAM (16 GB Windows box) gets a larger pagefile allowance.
+SWAP_GROWTH_LIMIT_HIGH_MB = 6144
+# Documented fallback when reranker_tiers.yaml tiers.high.min_ram_gb is missing.
+HIGH_TIER_MIN_RAM_GB_FALLBACK = 15
+
+
+def swap_growth_limit_mb(ram_gb: float, low_ram_max_gb: float, high_min_ram_gb: float) -> int:
+    """Pick swap-growth limit by RAM.
+
+    <= low_ram_max_gb -> LOW; >= high_min_ram_gb -> HIGH. RAM strictly between
+    (e.g. 9-15 GB) deliberately stays at the LOW limit (not weakened).
+    """
+    if ram_gb >= high_min_ram_gb and ram_gb > low_ram_max_gb:
+        return SWAP_GROWTH_LIMIT_HIGH_MB
+    return SWAP_GROWTH_LIMIT_LOW_MB
+
+
+def high_tier_min_ram_gb() -> float:
+    try:
+        import yaml
+
+        with open(os.path.join(REPO, "config", "reranker_tiers.yaml"), encoding="utf-8") as f:
+            return float(yaml.safe_load(f)["tiers"]["high"]["min_ram_gb"])
+    except Exception:
+        return float(HIGH_TIER_MIN_RAM_GB_FALLBACK)
 
 
 def gate_verdict(
@@ -104,16 +153,21 @@ def gate_verdict(
     growth_mb: Optional[float],
     emb_selftest: Any,
     rss_return_ok: Optional[bool] = None,
+    limit_mb: float = SWAP_GROWTH_LIMIT_LOW_MB,
+    emb_device: Optional[str] = None,
+    driver_overran: bool = False,
 ) -> Tuple[str, List[str]]:
     if label != "new":
         return "N/A", []
     reasons: List[str] = []
     if node_fb is None:
         reasons.append("node log missing")
-    if emb_selftest is None:
+    if emb_selftest is None and emb_device != "cpu":
         reasons.append("embedder selftest verdict null")
-    if growth_mb is None or growth_mb > SWAP_GROWTH_LIMIT_MB:
-        reasons.append(f"swap growth {growth_mb} MB > {SWAP_GROWTH_LIMIT_MB}")
+    if growth_mb is None or growth_mb > limit_mb:
+        reasons.append(f"swap growth {growth_mb} MB > {limit_mb}")
+    if driver_overran:
+        reasons.append("driver exceeded --duration")
     if total_fb > 0:
         reasons.append(f"fallbacks {total_fb}")
     if rss_return_ok is False:
@@ -247,6 +301,18 @@ def read_rss_mb(ports: Dict[str, int]) -> Dict[str, Optional[float]]:
     return out
 
 
+def read_private_mb(pid: Optional[int]) -> Optional[float]:
+    """Private bytes (USS) in MB on win32; None elsewhere or on failure."""
+    if sys.platform != "win32" or not pid:
+        return None
+    import psutil
+
+    try:
+        return psutil.Process(pid).memory_full_info().uss / 2**20
+    except psutil.Error:
+        return None
+
+
 class Sampler(threading.Thread):
     def __init__(self, ports: Dict[str, int], interval: float = 2.0):
         super().__init__(daemon=True)
@@ -259,8 +325,10 @@ class Sampler(threading.Thread):
 
         while not self._stop_evt.is_set():
             rss: Dict[str, Optional[float]] = {}
+            private: Dict[str, Optional[float]] = {}
             for name, port in self.ports.items():
                 pid = listener_pid(port)
+                private[name] = read_private_mb(pid)
                 try:
                     rss[name] = psutil.Process(pid).memory_info().rss / 2**20 if pid else None
                 except psutil.Error:
@@ -269,7 +337,7 @@ class Sampler(threading.Thread):
                 swap = read_swap_mb()
             except Exception:
                 swap = None
-            self.samples.append({"t": time.time(), "swap_mb": swap, "rss": rss})
+            self.samples.append({"t": time.time(), "swap_mb": swap, "rss": rss, "private": private})
             self._stop_evt.wait(self.interval)
 
     def stop(self) -> None:
@@ -296,7 +364,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.label == "new" and not (args.node_log and os.path.exists(args.node_log)):
         print(
             "ABORT: --node-log required for label new "
-            "(capture `docker logs georhizome-core` before the run)",
+            "(capture the native node log, see --node-log <path>, before the run)",
             file=sys.stderr,
         )
         return 2
@@ -328,6 +396,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Documented fallback 233000 ms (app_config.sparse.cold_timeout_ms default).
     sp_cold_ms = float(cfgs.get("cold_timeout_ms", 233000))
     unload_urls = {"embedder": emb, "reranker": rer, "sparse": spr}
+    try:
+        from core.ram_profile import detect_ram_gb, low_ram_max_gb
+
+        with open(os.path.join(REPO, "config", "app_config.json"), encoding="utf-8") as f:
+            _app_cfg = json.load(f)
+        ram_gb = float(detect_ram_gb())
+        limit_mb = swap_growth_limit_mb(ram_gb, low_ram_max_gb(_app_cfg), high_tier_min_ram_gb())
+    except Exception:
+        _app_cfg, ram_gb, limit_mb = {}, 0.0, SWAP_GROWTH_LIMIT_LOW_MB
+    cim_start = read_pagefile_cim_mb()
 
     if not wait_unload_all(unload_urls, args.wait_unload_max):
         print("ABORT: embedder/reranker/sparse still loaded after wait; retry later.", file=sys.stderr)
@@ -473,6 +551,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             node_fb = count_fallbacks(f.read().decode("utf-8", "replace"))
 
     summ = summarize(sampler.samples)
+    cim_end = read_pagefile_cim_mb()
     try:
         import llama_cpp
 
@@ -502,9 +581,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         or (isinstance(selftest, str) and "fail" in selftest.lower())
     ):
         lines.append("- NOTE: fp32 double-load: MPS fp16 self-test failed, model loaded twice, expect higher peak RSS")
-    lines += ["", "| Service | Peak RSS MB |", "|:--|---:|"]
-    for k, v in sorted(summ["peak_rss_mb"].items()):
-        lines.append(f"| {k} | {v:.0f} |")
+    if sys.platform == "win32":
+        lines += ["", "| Service | Peak working set MB | Peak private bytes MB |", "|:--|---:|---:|"]
+        for k, v in sorted(summ["peak_rss_mb"].items()):
+            pv = summ["peak_private_mb"].get(k)
+            lines.append(f"| {k} | {v:.0f} | {'-' if pv is None else f'{pv:.0f}'} |")
+    else:
+        lines += ["", "| Service | Peak RSS MB |", "|:--|---:|"]
+        for k, v in sorted(summ["peak_rss_mb"].items()):
+            lines.append(f"| {k} | {v:.0f} |")
+    if sys.platform == "win32":
+        lines.append(f"- pagefile (CIM) start/end MB: {cim_start} / {cim_end}")
+    lines.append(f"- Detected RAM GB: {ram_gb:.1f}; swap growth limit MB: {limit_mb}")
+    if not (_app_cfg.get("sparse") or {}).get("enabled") and not (_app_cfg.get("hybrid") or {}).get("enabled"):
+        lines.append(":8004 running, unused (sparse/hybrid disabled)")
     lines += [
         "",
         f"- Swap start/end/peak MB: {summ['swap_start_mb']} / {summ['swap_end_mb']} / {summ['swap_peak_mb']}",
@@ -537,7 +627,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         growth = summ["swap_growth_mb"]
         verdict, reasons = gate_verdict(
             args.label, node_fb, total_fb, growth, emb_health.get("selftest"),
-            rss_return_ok=rss_ok,
+            rss_return_ok=rss_ok, limit_mb=limit_mb,
+            emb_device=emb_health.get("device"),
         )
         lines.append(
             f"\nGate verdict: {verdict} (swap growth {growth} MB, fallbacks {total_fb})"

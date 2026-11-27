@@ -50,12 +50,12 @@ def test_gate_baseline_na():
 
 
 def test_gate_pass():
-    v, r = m.gate_verdict("new", 0, 0, float(m.SWAP_GROWTH_LIMIT_MB), {"passed": True})
+    v, r = m.gate_verdict("new", 0, 0, float(m.SWAP_GROWTH_LIMIT_LOW_MB), {"passed": True})
     assert v == "PASS" and r == []
 
 
 def test_gate_growth_boundary_fail():
-    v, r = m.gate_verdict("new", 0, 0, m.SWAP_GROWTH_LIMIT_MB + 1.0, {"passed": True})
+    v, r = m.gate_verdict("new", 0, 0, m.SWAP_GROWTH_LIMIT_LOW_MB + 1.0, {"passed": True})
     assert v == "FAIL" and any("swap growth" in x for x in r)
 
 
@@ -175,3 +175,58 @@ def test_listener_pid_no_lsof_and_default_out():
 def test_summarize_no_swap_samples_growth_none():
     r = m.summarize([{"swap_mb": None, "rss": {}}])
     assert r["swap_start_mb"] is None and r["swap_growth_mb"] is None
+
+
+def test_gate_cpu_null_selftest_ok():
+    v, r = m.gate_verdict("new", 0, 0, 10.0, None, emb_device="cpu")
+    assert v == "PASS" and not any("selftest" in x for x in r)
+    for dev in ("mps", None):
+        v, r = m.gate_verdict("new", 0, 0, 10.0, None, emb_device=dev)
+        assert "embedder selftest verdict null" in r
+
+
+def test_read_swap_win32(monkeypatch):
+    import types
+
+    fake = types.SimpleNamespace(swap_memory=lambda: types.SimpleNamespace(used=2 * 1048576))
+    monkeypatch.setitem(__import__("sys").modules, "psutil", fake)
+    monkeypatch.setattr(m.sys, "platform", "win32")
+    assert m.read_swap_mb() == 2.0
+    monkeypatch.setattr(m.sys, "platform", "linux")
+    assert m.read_swap_mb() is None
+
+
+def test_pagefile_cim_none_off_windows(monkeypatch):
+    monkeypatch.setattr(m.sys, "platform", "linux")
+    assert m.read_pagefile_cim_mb() is None
+
+
+def test_private_mb_none_off_windows(monkeypatch):
+    monkeypatch.setattr(m.sys, "platform", "linux")
+    assert m.read_private_mb(123) is None
+
+
+def test_swap_growth_limit_selection(monkeypatch):
+    assert m.SWAP_GROWTH_LIMIT_LOW_MB == 3072 and m.SWAP_GROWTH_LIMIT_HIGH_MB == 6144
+    assert m.swap_growth_limit_mb(8, 9, 15) == 3072
+    assert m.swap_growth_limit_mb(12, 9, 15) == 3072
+    assert m.swap_growth_limit_mb(15.5, 9, 15) == 6144
+
+
+def test_high_tier_min_ram_yaml_and_fallback(monkeypatch, tmp_path):
+    assert m.high_tier_min_ram_gb() == 15.0
+    monkeypatch.setattr(m, "REPO", str(tmp_path))
+    assert m.high_tier_min_ram_gb() == float(m.HIGH_TIER_MIN_RAM_GB_FALLBACK)
+
+
+def test_gate_uses_limit_mb():
+    v, _ = m.gate_verdict("new", 0, 0, 4000.0, {"passed": True}, limit_mb=6144)
+    assert v == "PASS"
+    v, _ = m.gate_verdict("new", 0, 0, 4000.0, {"passed": True})
+    assert v == "FAIL"
+
+
+def test_summarize_private():
+    r = m.summarize([{"swap_mb": 1.0, "rss": {}, "private": {"chat": 5.0}},
+                     {"swap_mb": 1.0, "rss": {}, "private": {"chat": 9.0}}])
+    assert r["peak_private_mb"] == {"chat": 9.0}

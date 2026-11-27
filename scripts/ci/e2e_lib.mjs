@@ -34,12 +34,22 @@ export function parseSse(text) {
   return out;
 }
 
-/** Concatenate answer text from streamed chunks. */
+/** Remove reasoning: closed <think>..</think> blocks and a trailing unclosed <think>. */
+export function stripThink(text) {
+  return String(text ?? "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
+    .trim();
+}
+
+/** Concatenate visible answer text from streamed chunks (reasoning stripped, as the UI hides it). */
 export function answerText(chunks) {
-  return (chunks || [])
-    .filter((c) => c && typeof c.textResponse === "string")
-    .map((c) => c.textResponse)
-    .join("");
+  return stripThink(
+    (chunks || [])
+      .filter((c) => c && typeof c.textResponse === "string")
+      .map((c) => c.textResponse)
+      .join("")
+  );
 }
 
 /** Check keyword, Japanese ratio and citations against manifest thresholds. */

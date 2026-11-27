@@ -3,7 +3,7 @@
 // Never run on the dev Mac (no server there, D-14); CI only.
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { assertGrounded, parseSse, percentile } from "./e2e_lib.mjs";
+import { answerText, assertGrounded, parseSse, percentile } from "./e2e_lib.mjs";
 
 const USAGE = `Usage: node scripts/ci/e2e_japanese.mjs [options]
 
@@ -169,12 +169,16 @@ async function main() {
     if (i === 0) result.cold_ms = ms;
     else result.warm_ms.push(ms);
     const g = assertGrounded({ chunks, manifest });
+    console.log(
+      `[e2e] chat ${i + 1} ms=${ms} ok=${g.ok} jaRatio=${g.jaRatio.toFixed(3)} sources=${g.sourceCount} reasons=${JSON.stringify(g.reasons)} visible="${answerText(chunks).slice(0, 160).replace(/\s+/g, " ")}"`
+    );
     if (i === 0) {
       result.source_count = g.sourceCount;
       result.ja_ratio = g.jaRatio;
       const text = chunks.map((c) => c.textResponse || "").join("");
       console.log(`answer excerpt: ${text.slice(0, 200)}`);
-      result.answer_text = text.slice(0, 3000);
+      result.answer_raw = text.slice(0, 3000);
+      result.answer_visible = answerText(chunks).slice(0, 3000);
       const closing = chunks.filter((c) => c && c.close === true).pop();
       result.source_snippets = (closing?.sources || [])
         .slice(0, 3)

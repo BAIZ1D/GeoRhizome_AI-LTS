@@ -5,6 +5,8 @@ import {
   percentile,
   parseSse,
   assertGrounded,
+  stripThink,
+  answerText,
 } from "./e2e_lib.mjs";
 
 const manifest = { expectKeyword: "猫", minJaRatio: 0.4, minSources: 1 };
@@ -44,4 +46,29 @@ test("assertGrounded reports reasons", () => {
   const r = assertGrounded({ chunks, manifest });
   assert.equal(r.ok, false);
   assert.equal(r.reasons.length, 3);
+});
+
+test("stripThink removes closed and trailing unclosed think blocks", () => {
+  assert.equal(stripThink("<think>abc</think>猫です"), "猫です");
+  assert.equal(stripThink("<think>abc"), "");
+  assert.equal(stripThink("a<think>x</think>b<think>y"), "ab");
+});
+test("answerText scores only visible text", () => {
+  const chunks = [
+    { textResponse: "<think>English reasoning" },
+    { textResponse: "</think>語り手は猫です" },
+  ];
+  assert.equal(answerText(chunks), "語り手は猫です");
+  const r = assertGrounded({
+    chunks: [...chunks, { close: true, sources: [{}] }],
+    manifest,
+  });
+  assert.equal(r.ok, true);
+});
+test("unclosed think yields not-grounded", () => {
+  const r = assertGrounded({
+    chunks: [{ textResponse: "<think>reasoning only" }, { close: true, sources: [{}] }],
+    manifest,
+  });
+  assert.equal(r.ok, false);
 });

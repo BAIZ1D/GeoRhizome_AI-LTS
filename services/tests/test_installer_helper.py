@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+import pytest
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "installers"))
 
@@ -208,22 +210,62 @@ def test_migrate_sparse_base_path(tmp_config_dir, tmp_path, monkeypatch):
     assert env.read_text().count("SPARSE_BASE_PATH") == 1
 
 
-def test_download_sparse_pinned_revision_and_failure(tmp_config_dir, tmp_path, monkeypatch):
-    import huggingface_hub as hh
-    calls = []
-    monkeypatch.setattr(hh, "snapshot_download", lambda repo, **kw: calls.append((repo, kw.get("revision"))))
-    monkeypatch.setattr(hh, "hf_hub_download", lambda **kw: None)
-    monkeypatch.setattr(gs, "CONFIG_DIR", tmp_config_dir)
+REVS = {"embedding": "a" * 40, "reranker": "b" * 40, "llm": "c" * 40}
+
+
+def _pin(cfg_dir, **overrides):
+    path = os.path.join(cfg_dir, "app_config.json")
+    cfg = json.load(open(path, encoding="utf-8"))
+    for k, v in {**REVS, **overrides}.items():
+        if v is None:
+            cfg[k].pop("revision", None)
+        else:
+            cfg[k]["revision"] = v
+    json.dump(cfg, open(path, "w", encoding="utf-8"))
+
+
+def test_default_artifacts_revisions(tmp_config_dir):
+    _pin(tmp_config_dir)
     a = gs.default_artifacts(tmp_config_dir)
+    assert (a["embedding_revision"], a["reranker_revision"], a["llm_revision"]) == tuple(REVS.values())
+
+
+def test_download_pinned_revisions_and_failure(tmp_config_dir, tmp_path, monkeypatch):
+    import huggingface_hub as hh
+    _pin(tmp_config_dir)
+    calls, files = [], []
+    monkeypatch.setattr(hh, "snapshot_download", lambda repo, **kw: calls.append((repo, kw.get("revision"))))
+    monkeypatch.setattr(hh, "hf_hub_download", lambda **kw: files.append((kw["filename"], kw.get("revision"))))
+    real = gs.default_artifacts
+    monkeypatch.setattr(gs, "default_artifacts", lambda config_dir=tmp_config_dir: real(config_dir))
+    a = real(tmp_config_dir)
     md_ = tmp_path / "m"
     md_.mkdir()
     for f in gs.gguf_shards(a["llm_file"]):
         (md_ / f).write_text("x")
     assert gs.cmd_download(str(md_)) == 0
+    assert (a["embedding"], REVS["embedding"]) in calls
+    assert (a["reranker"], REVS["reranker"]) in calls
     assert (a["sparse"], a["sparse_revision"]) in calls
+    assert files and all(r == REVS["llm"] for _, r in files)
+    assert len(files) == len(gs.gguf_shards(a["llm_file"]))
 
     def boom(repo, **kw):
         if kw.get("revision"):
             raise OSError("net")
     monkeypatch.setattr(hh, "snapshot_download", boom)
     assert gs.cmd_download(str(md_)) != 0
+
+
+@pytest.mark.parametrize("key", ["embedding", "reranker", "llm"])
+def test_download_fails_when_revision_missing(key, tmp_config_dir, tmp_path, monkeypatch, capsys):
+    import huggingface_hub as hh
+    _pin(tmp_config_dir, **{key: None})
+    called = []
+    monkeypatch.setattr(hh, "snapshot_download", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(hh, "hf_hub_download", lambda **k: called.append(k))
+    real = gs.default_artifacts
+    monkeypatch.setattr(gs, "default_artifacts", lambda config_dir=tmp_config_dir: real(config_dir))
+    assert gs.cmd_download(str(tmp_path / "m")) == 1
+    assert f"config {key}.revision missing" in capsys.readouterr().err
+    assert not called

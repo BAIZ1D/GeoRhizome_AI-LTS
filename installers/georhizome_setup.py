@@ -45,9 +45,12 @@ def default_artifacts(config_dir: str = CONFIG_DIR) -> Dict[str, str]:
     llm = md.default_llm(cfg)
     return {
         "embedding": (cfg.get("embedding") or {}).get("model_name") or FALLBACK_EMBEDDER,
+        "embedding_revision": (cfg.get("embedding") or {}).get("revision") or "",
         "reranker": (cfg.get("reranker") or {}).get("model_name") or FALLBACK_RERANKER,
+        "reranker_revision": (cfg.get("reranker") or {}).get("revision") or "",
         "llm_repo": llm["repo_id"],
         "llm_file": llm["filename"],
+        "llm_revision": (cfg.get("llm") or {}).get("revision") or "",
         "sparse": (cfg.get("sparse") or {}).get("model_name") or "",
         "sparse_revision": (cfg.get("sparse") or {}).get("revision") or "",
     }
@@ -74,14 +77,22 @@ def cmd_download(models_dir: str) -> int:
     from huggingface_hub import hf_hub_download, snapshot_download
 
     a = default_artifacts()
+    for key in ("embedding", "reranker", "llm"):
+        if not a[f"{key}_revision"]:
+            print(f"[ERROR] config {key}.revision missing", file=sys.stderr)
+            return 1
     os.makedirs(models_dir, exist_ok=True)
-    print(f"-> Embedder: {a['embedding']} (HF cache)", flush=True)
-    snapshot_download(a["embedding"])
-    print(f"-> Reranker: {a['reranker']} (HF cache)", flush=True)
-    snapshot_download(a["reranker"])
-    print(f"-> LLM: {a['llm_repo']} / {a['llm_file']} -> {models_dir}", flush=True)
-    for f in gguf_shards(a["llm_file"]):
-        hf_hub_download(repo_id=a["llm_repo"], filename=f, local_dir=models_dir)
+    try:
+        print(f"-> Embedder: {a['embedding']} @ {a['embedding_revision']} (HF cache)", flush=True)
+        snapshot_download(a["embedding"], revision=a["embedding_revision"])
+        print(f"-> Reranker: {a['reranker']} @ {a['reranker_revision']} (HF cache)", flush=True)
+        snapshot_download(a["reranker"], revision=a["reranker_revision"])
+        print(f"-> LLM: {a['llm_repo']} @ {a['llm_revision']} / {a['llm_file']} -> {models_dir}", flush=True)
+        for f in gguf_shards(a["llm_file"]):
+            hf_hub_download(repo_id=a["llm_repo"], filename=f, local_dir=models_dir, revision=a["llm_revision"])
+    except Exception as e:  # noqa: BLE001
+        print(f"[ERROR] pinned model download failed: {e}", file=sys.stderr)
+        return 1
     path = os.path.join(models_dir, a["llm_file"])
     if not os.path.isfile(path):
         print(f"[ERROR] LLM file missing after download: {path}", file=sys.stderr)

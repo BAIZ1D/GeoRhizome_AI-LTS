@@ -10,17 +10,7 @@ const { tokenizeString } = require("../../../utils/tokenizer");
 const { default: slugify } = require("slugify");
 const PDFLoader = require("./PDFLoader");
 const OCRLoader = require("../../../utils/OCRLoader");
-
-function resolvePythonExecutable() {
-  if (process.env.PYTHON_PATH && fs.existsSync(process.env.PYTHON_PATH)) {
-    return process.env.PYTHON_PATH;
-  }
-  const localVenv = path.resolve(__dirname, "../../../../../.venv/bin/python3");
-  if (fs.existsSync(localVenv)) {
-    return localVenv;
-  }
-  return "python3";
-}
+const { resolvePythonExecutable } = require("../../../utils/resolvePython");
 
 async function asPdf({
   fullFilePath = "",

@@ -53,7 +53,9 @@ async function waitOnline() {
   const end = Date.now() + opts.deadlineS * 1000;
   while (Date.now() < end) {
     try {
-      const res = await fetch(`${opts.base}/api/ping`);
+      const res = await fetch(`${opts.base}/api/ping`, {
+        signal: AbortSignal.timeout(10_000),
+      });
       if (res.ok) return;
     } catch {
       /* not up yet */
@@ -69,6 +71,7 @@ async function chat(slug, message) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message }),
+    signal: AbortSignal.timeout(600_000),
   });
   if (!res.ok || !res.body) throw new Error(`stream-chat HTTP ${res.status}`);
   const decoder = new TextDecoder();
@@ -112,13 +115,16 @@ async function main() {
     process.exit(code);
   };
 
+  console.log("[e2e] waiting for /api/ping");
   await waitOnline();
+  console.log("[e2e] server online; creating workspace");
 
   const name = `e2e-ja-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const wsRes = await fetch(`${opts.base}/api/workspace/new`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
+    signal: AbortSignal.timeout(60_000),
   });
   const wsJson = await wsRes.json().catch(() => ({}));
   const slug = wsJson?.workspace?.slug;
@@ -127,6 +133,7 @@ async function main() {
     finish(1);
   }
 
+  console.log(`[e2e] workspace ${slug}; uploading fixture`);
   const pdf = readFileSync(opts.fixture);
   const form = new FormData();
   form.append(
@@ -137,7 +144,7 @@ async function main() {
   const u0 = Date.now();
   const upRes = await fetch(
     `${opts.base}/api/workspace/${slug}/upload-and-embed`,
-    { method: "POST", body: form }
+    { method: "POST", body: form, signal: AbortSignal.timeout(900_000) }
   );
   result.upload_ms = Date.now() - u0;
   const upJson = await upRes.json().catch(() => ({}));
@@ -151,9 +158,11 @@ async function main() {
     finish(1);
   }
 
+  console.log(`[e2e] upload done in ${result.upload_ms} ms; starting chats`);
   let allOk = true;
   const total = 1 + Math.max(0, opts.warmRequests);
   for (let i = 0; i < total; i++) {
+    console.log(`[e2e] chat ${i + 1}/${total}`);
     const { ms, chunks } = await chat(slug, manifest.question);
     if (i === 0) result.cold_ms = ms;
     else result.warm_ms.push(ms);

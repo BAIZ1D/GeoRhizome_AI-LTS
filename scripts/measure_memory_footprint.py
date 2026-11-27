@@ -502,7 +502,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         or (isinstance(selftest, str) and "fail" in selftest.lower())
     ):
         lines.append("- NOTE: fp32 double-load: MPS fp16 self-test failed, model loaded twice, expect higher peak RSS")
-    lines += ["", "| Service | Peak RSS MB |", "|---|---|"]
+    lines += ["", "| Service | Peak RSS MB |", "|:--|---:|"]
     for k, v in sorted(summ["peak_rss_mb"].items()):
         lines.append(f"| {k} | {v:.0f} |")
     lines += [
@@ -524,7 +524,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"all unloaded: {idle_unloaded}):",
             "",
             "| Service | Baseline RSS MB | After-idle RSS MB |",
-            "|---|---|---|",
+            "|:--|---:|---:|",
         ]
         for k in sorted(baseline_rss):
             b, a = baseline_rss[k], after_rss.get(k)

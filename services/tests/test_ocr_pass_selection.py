@@ -54,3 +54,36 @@ def test_parser_messages_are_routed_to_stderr(monkeypatch):
     monkeypatch.setattr(m.fitz, "set_messages", lambda **kw: calls.append(kw), raising=False)
     m.route_parser_messages_to_stderr()
     assert calls == [{"stream": sys.stderr}]
+
+
+def test_confidence_beats_japanese_count_on_horizontal_page():
+    """tessdata_best PSM 5 garble has more JP glyphs but ~70 conf vs ~90 for the correct pass."""
+    m = _load()
+    garble = "たしてたでう。れめし見中っ生じ憶を間と的でめ記の人生でこじはもう書話" * 2
+    horiz = "吾輩は猫である。名前はまだ無い。"
+    assert m.select_ocr_pass(horiz, garble) == garble  # count-only would pick noise
+    assert m.select_ocr_pass(horiz, garble, 88.5, 69.9, 5.0) == horiz
+
+
+def test_close_confidence_falls_back_to_japanese_count():
+    m = _load()
+    vert = "縦書きの日本語文書を正しく認識しました。" * 3
+    assert m.select_ocr_pass("ABC", vert, 80.0, 78.0, 5.0) == vert
+
+
+def test_ocr_text_and_confidence_rebuilds_lines(monkeypatch):
+    m = _load()
+    fake = types.SimpleNamespace(
+        Output=types.SimpleNamespace(DICT="dict"),
+        image_to_data=lambda img, lang, config, output_type: {
+            "text": ["", "吾輩は", "猫である。", "名前は", " "],
+            "conf": ["-1", "90", "86.5", "92", "-1"],
+            "block_num": [1, 1, 1, 1, 1],
+            "par_num": [1, 1, 1, 2, 2],
+            "line_num": [0, 1, 1, 1, 1],
+        },
+    )
+    monkeypatch.setattr(m, "pytesseract", fake)
+    text, conf = m.ocr_text_and_confidence(None, "jpn", "--psm 6")
+    assert text == "吾輩は 猫である。\n\n名前は"
+    assert abs(conf - (90 + 86.5 + 92) / 3) < 1e-9

@@ -7,12 +7,15 @@ NFKC Unicode normalization, and CJK whitespace collapsing.
 Enforces Zero-Hardcoding Architecture: dynamically loads operational parameters from config/app_config.json.
 """
 
+from __future__ import annotations
+
 import sys
 import os
 import re
 import io
 import json
 import unicodedata
+from typing import Dict, List, Optional, Tuple
 import fitz  # PyMuPDF
 import pymupdf4llm
 import pytesseract
@@ -34,7 +37,8 @@ def load_ocr_config():
         "vertical_psm": "--psm 5",
         "horizontal_psm": "--psm 6",
         "lang_horizontal": "jpn",
-        "lang_vertical": "jpn_vert+jpn"
+        "lang_vertical": "jpn_vert+jpn",
+        "pass_confidence_margin": 5.0
     }
     
     if os.path.exists(config_path):
@@ -103,14 +107,48 @@ def route_parser_messages_to_stderr() -> None:
     fitz.set_messages(stream=sys.stderr)
 
 
-def select_ocr_pass(text_horiz: str, text_vert: str) -> str:
-    """Pick the pass that recognized more Japanese characters; ties go to horizontal.
+def select_ocr_pass(
+    text_horiz: str,
+    text_vert: str,
+    conf_horiz: Optional[float] = None,
+    conf_vert: Optional[float] = None,
+    conf_margin: float = 5.0,
+) -> str:
+    """Pick the better Dual-PSM pass; ties go to horizontal.
 
-    Raw length is not used: PSM 5 on a horizontal page emits long runs of noise glyphs.
+    When both mean word confidences are known and differ by at least conf_margin, the more
+    confident pass wins: tessdata_best's PSM 5 pass on a horizontal page emits more (noise)
+    Japanese glyphs at ~70 confidence vs ~90 for the correct pass. Otherwise the pass that
+    recognized more Japanese characters wins (raw length is noise-prone).
     """
+    if conf_horiz is not None and conf_vert is not None and abs(conf_horiz - conf_vert) >= conf_margin:
+        return text_vert if conf_vert > conf_horiz else text_horiz
     jp_vert_count = len(re.findall(JP_CHAR_PATTERN, text_vert))
     jp_horiz_count = len(re.findall(JP_CHAR_PATTERN, text_horiz))
     return text_vert if jp_vert_count > jp_horiz_count else text_horiz
+
+
+def ocr_text_and_confidence(img, lang: str, config: str) -> Tuple[str, Optional[float]]:
+    """One Tesseract run: text rebuilt line by line from image_to_data, plus mean word confidence."""
+    data = pytesseract.image_to_data(img, lang=lang, config=config, output_type=pytesseract.Output.DICT)
+    lines: Dict[Tuple[int, int, int], List[str]] = {}
+    confs: List[float] = []
+    for i, word in enumerate(data.get("text", [])):
+        word = (word or "").strip()
+        try:
+            conf = float(data["conf"][i])
+        except (KeyError, TypeError, ValueError):
+            conf = -1.0
+        if not word or conf < 0:
+            continue
+        confs.append(conf)
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        lines.setdefault(key, []).append(word)
+    paragraphs: Dict[Tuple[int, int], List[str]] = {}
+    for (block, par, _line), words in sorted(lines.items()):
+        paragraphs.setdefault((block, par), []).append(" ".join(words))
+    text = "\n\n".join("\n".join(ls) for _k, ls in sorted(paragraphs.items()))
+    return text, (sum(confs) / len(confs) if confs else None)
 
 
 def ocr_pdf_page(page, page_num: int) -> str:
@@ -130,19 +168,23 @@ def ocr_pdf_page(page, page_num: int) -> str:
         # Pass A: Horizontal / Block Layout
         lang_h = cfg.get("lang_horizontal", "jpn")
         psm_h = cfg.get("horizontal_psm", "--psm 6")
-        text_horiz = pytesseract.image_to_string(enhanced_img, lang=lang_h, config=psm_h).strip()
-        text_horiz = clean_text(text_horiz)
+        text_horiz, conf_h = ocr_text_and_confidence(enhanced_img, lang_h, psm_h)
+        text_horiz = clean_text(text_horiz.strip())
 
         # Pass B: Vertical Japanese Layout
         lang_v = cfg.get("lang_vertical", "jpn_vert+jpn")
         psm_v = cfg.get("vertical_psm", "--psm 5")
-        text_vert_raw = pytesseract.image_to_string(enhanced_img, lang=lang_v, config=psm_v).strip()
-        text_vert_raw = clean_text(text_vert_raw)
+        text_vert_raw, conf_v = ocr_text_and_confidence(enhanced_img, lang_v, psm_v)
+        text_vert_raw = clean_text(text_vert_raw.strip())
         
         # Convert vertical OCR text into natural horizontal Japanese format
         text_vert = format_vertical_to_horizontal(text_vert_raw)
 
-        return select_ocr_pass(text_horiz, text_vert)
+        margin = float(cfg.get("pass_confidence_margin", 5.0))
+        sys.stderr.write(
+            f"[markitdown_ocr] Page {page_num} pass confidence horiz={conf_h} vert={conf_v} margin={margin}\n"
+        )
+        return select_ocr_pass(text_horiz, text_vert, conf_h, conf_v, margin)
 
     except Exception as e:
         sys.stderr.write(f"[markitdown_ocr] Page {page_num} OCR error: {e}\n")

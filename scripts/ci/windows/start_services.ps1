@@ -14,8 +14,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHON_PATH = Join-Path $Root '.venv\Scripts\python.exe'
 $env:NODE_ENV = 'production'
 $env:STORAGE_DIR = Join-Path $Root 'georhizome-ai-source\server\storage'
-$tess = 'C:\Program Files\Tesseract-OCR\tessdata'
-if (Test-Path $tess) { $env:TESSDATA_PREFIX = $tess }
+# TESSDATA_PREFIX comes from install.ps1 (~/.georhizome/tessdata holds jpn/jpn_vert); never point
+# it at Program Files\Tesseract-OCR\tessdata, which has no Japanese models (run 6-12 OCR failure).
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $gr 'stop.flag')
 
 $empty = Join-Path $logs 'empty.in'

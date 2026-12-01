@@ -82,6 +82,10 @@
       "top_k": 20,
       "min_p": 0.0,
       "send_llamacpp_fields": true
+    },
+    "reasoning": {
+      "enabled": true,
+      "soft_switch": "/think"
     }
   },
   "paths": {

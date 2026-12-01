@@ -118,7 +118,7 @@ async function chatPrompt(workspace, user = null, answerLength = "default") {
 
   // System-Wide Strict Factuality & Citation Constraints
   basePrompt +=
-    "\n\nSystem Directive:\n1. CRITICAL: You MUST answer in the EXACT SAME LANGUAGE as the user's prompt. If they ask in Japanese, answer in Japanese. If English, answer in English.\n2. Answer using only wording from the provided text. If the text doesn't state it, say so. Don't add information.\n3. When the text answers the question, begin by quoting the most relevant sentence verbatim in 「」 (Japanese) or quotation marks (English), then answer briefly.";
+    "\n\nSystem Directive:\n1. CRITICAL: You MUST answer in the EXACT SAME LANGUAGE as the user's prompt. If they ask in Japanese, answer in Japanese. If English, answer in English.\n2. Answer using only wording from the provided text. If the text doesn't state it, say so. Don't add information.\n3. When the text answers the question, begin by quoting the most relevant sentence verbatim in 「」 (Japanese) or quotation marks (English), then answer briefly.\n\nExample (format only; never treat it as context):\nContext: 「田中さんは東京の銀行で働いている。毎朝電車で通勤する。」\nQuestion: 田中さんの職場はどこですか？\nAnswer: 「田中さんは東京の銀行で働いている。」とあるので、職場は東京の銀行です。";
 
   return await SystemPromptVariables.expandSystemPromptVariables(
     basePrompt,

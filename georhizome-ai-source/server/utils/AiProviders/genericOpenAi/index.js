@@ -11,6 +11,10 @@ const { v4: uuidv4 } = require("uuid");
 const { toValidNumber } = require("../../http");
 const { getAnythingLLMUserAgent } = require("../../../endpoints/utils");
 const { loadLlmSampling } = require("../../helpers/llmSampling");
+const {
+  loadLlmReasoning,
+  applySoftSwitch,
+} = require("../../helpers/llmReasoning");
 
 class GenericOpenAiLLM {
   constructor(embedder = null, modelPreference = null) {
@@ -216,7 +220,11 @@ class GenericOpenAiLLM {
       ...formatChatHistory(chatHistory, this.#generateContent),
       {
         role: "user",
-        content: this.#generateContent({ userPrompt, attachments }),
+        content: this.#generateContent({
+          // Qwen3 soft switch from config llm.reasoning (template has no enable_thinking kwarg).
+          userPrompt: applySoftSwitch(userPrompt, loadLlmReasoning()),
+          attachments,
+        }),
       },
     ];
   }

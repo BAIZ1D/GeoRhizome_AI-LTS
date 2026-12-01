@@ -94,6 +94,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
           Copy-Item "$env:USERPROFILE\.georhizome\logs\*" ci-logs -Force -ErrorAction SilentlyContinue
+          # Parsed OCR docs live on C:, the workspace on D: (upload-artifact needs one root).
+          New-Item -ItemType Directory -Force -Path ci-logs\ocr-docs | Out-Null
+          Copy-Item "$env:USERPROFILE\.georhizome\source\georhizome-ai-source\server\storage\documents\custom-documents\*.json" ci-logs\ocr-docs -Force -ErrorAction SilentlyContinue
 
       - name: Upload evidence
         if: always()
@@ -106,5 +109,4 @@ jobs:
             stack_failures.txt
             rerank_meta.json
             docs/eval/16-WINDOWS-CPU-E2E.md
-            ~/.georhizome/source/georhizome-ai-source/server/storage/documents/custom-documents/*.json
-            ci-logs/*
+            ci-logs/**

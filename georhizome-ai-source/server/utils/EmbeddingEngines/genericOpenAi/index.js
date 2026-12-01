@@ -11,7 +11,7 @@ class GenericOpenAiEmbedder {
       const containerPath = "/config/app_config.json";
       const localPath = path.resolve(
         __dirname,
-        "../../../../../../config/app_config.json"
+        "../../../../../config/app_config.json"
       );
       if (fs.existsSync(containerPath)) {
         config =

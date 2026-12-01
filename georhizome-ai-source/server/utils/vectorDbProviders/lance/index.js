@@ -261,6 +261,14 @@ class LanceDb extends VectorDatabase {
         });
 
     if (results) {
+      const topScores = results
+        .map((r) => Number(r.score))
+        .sort((a, b) => b - a)
+        .slice(0, 5)
+        .map((s) => s.toFixed(3));
+      console.log(
+        `[Rerank] ws='${namespace}' candidates=${candidateRows.length} min_score=${cfg.min_reranker_score} top=[${topScores.join(",")}]`
+      );
       // Logit filter only; cosine scores are never mixed into this list.
       const ranked = results
         .map((r) => ({ row: candidateRows[Number(r.id)], score: r.score }))

@@ -106,4 +106,5 @@ jobs:
             stack_failures.txt
             rerank_meta.json
             docs/eval/16-WINDOWS-CPU-E2E.md
+            ~/.georhizome/source/georhizome-ai-source/server/storage/documents/custom-documents/*.json
             ci-logs/*

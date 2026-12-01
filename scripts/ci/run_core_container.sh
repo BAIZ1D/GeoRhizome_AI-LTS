@@ -32,6 +32,8 @@ kill_port() {
 cleanup() {
   rc=$?
   docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true
+  mkdir -p "$OUT_DIR/ocr-docs"
+  docker cp georhizome-core:/app/server/storage/documents/custom-documents/. "$OUT_DIR/ocr-docs/" > /dev/null 2>&1 || true
   docker rm -f georhizome-core > /dev/null 2>&1 || true
   for p in $PORTS; do kill_port "$p"; done
   exit "$rc"

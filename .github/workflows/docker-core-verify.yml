@@ -67,4 +67,5 @@ jobs:
           path: |
             core-e2e.json
             core-container.log
+            ocr-docs/*.json
             ~/.georhizome/logs/*.log

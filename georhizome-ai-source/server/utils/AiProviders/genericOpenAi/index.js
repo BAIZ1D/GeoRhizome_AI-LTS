@@ -452,7 +452,8 @@ class GenericOpenAiLLM {
 
           // If the reasoning text is not empty, but the reasoning token is empty
           // we need to close the reasoning text and begin sending regular token text.
-          if (!!reasoningText && !reasoningToken) {
+          // An empty-content chunk while still inside <think> must not close it.
+          if (!!reasoningText && !reasoningToken && !isThinkingState) {
             writeResponseChunk(response, {
               uuid,
               sources: [],
@@ -484,6 +485,21 @@ class GenericOpenAiLLM {
             message.finish_reason !== "" &&
             message.finish_reason !== null
           ) {
+            const thinkOpenAtFinish = isThinkingState && !!reasoningText;
+            if (thinkOpenAtFinish) {
+              // Generation ended inside <think> (no </think>): close the block so
+              // stored text stays balanced; the diagnostic below records it.
+              writeResponseChunk(response, {
+                uuid,
+                sources: [],
+                type: "textResponseChunk",
+                textResponse: `</think>`,
+                close: false,
+                error: false,
+              });
+              fullText += `${reasoningText}</think>`;
+              reasoningText = "";
+            }
             writeResponseChunk(response, {
               uuid,
               sources,
@@ -493,6 +509,11 @@ class GenericOpenAiLLM {
               error: false,
             });
             this.#extractLlamaCppTimings(chunk, usage);
+            // One-line diagnostic (no content): lets CI tell an unclosed think block
+            // or a max_tokens cut from a model that answered nothing.
+            this.log(
+              `stream finish_reason=${message.finish_reason} think_open_at_finish=${thinkOpenAtFinish} text_chars=${fullText.length} completion_tokens=${usage.completion_tokens}`
+            );
 
             response.removeListener("close", handleAbort);
             stream?.endMeasurement(usage);

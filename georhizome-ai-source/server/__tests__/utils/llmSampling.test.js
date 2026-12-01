@@ -28,14 +28,24 @@ describe("loadLlmSampling", () => {
       min_p: 0.02,
     });
   });
-  test("real config yields 0.6/0.95/20/0 with fixed seed", () => {
+  test("real config yields 0.3/0.95/20/0 with fixed seed", () => {
     expect(loadLlmSampling(REAL_CFG)).toEqual({
-      temperature: 0.6,
+      temperature: 0.3,
       top_p: 0.95,
       top_k: 20,
       min_p: 0,
+      presence_penalty: 0,
       seed: 42,
     });
+  });
+  test("presence_penalty only when numeric", () => {
+    expect(
+      loadLlmSampling(tmpCfg({ presence_penalty: 1 })).presence_penalty
+    ).toBe(1);
+    expect(
+      loadLlmSampling(tmpCfg({ presence_penalty: "1" }))
+    ).not.toHaveProperty("presence_penalty");
+    expect(loadLlmSampling(tmpCfg({}))).not.toHaveProperty("presence_penalty");
   });
   test("seed only when a non-negative integer", () => {
     expect(loadLlmSampling(tmpCfg({ seed: 7 })).seed).toBe(7);
@@ -86,7 +96,7 @@ describe("GenericOpenAiLLM body capture", () => {
     };
     return { llm, captured };
   };
-  const pinned = { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0 };
+  const pinned = { temperature: 0.3, top_p: 0.95, top_k: 20, min_p: 0 };
   const msgs = [{ role: "user", content: "hi" }];
 
   test("body non-stream pins sampling over temperature 0", async () => {
@@ -104,8 +114,8 @@ describe("GenericOpenAiLLM body capture", () => {
     const { llm, captured } = mk();
     await llm.getChatCompletion(msgs, { temperature: 0.9 });
     await llm.streamGetChatCompletion(msgs, { temperature: 0.9 });
-    expect(captured[0].temperature).toBe(0.6);
-    expect(captured[1].temperature).toBe(0.6);
+    expect(captured[0].temperature).toBe(0.3);
+    expect(captured[1].temperature).toBe(0.3);
   });
 });
 

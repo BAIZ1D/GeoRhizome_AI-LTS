@@ -51,6 +51,12 @@ function loadLlmSampling(configPath) {
   }
   // Fixed per-request seed (llama-cpp-python otherwise seeds randomly at model load, so
   // identical prompts gave different answers across runs). Integer only; omitted if unset.
+  // OpenAI-standard presence_penalty (llama-cpp-python honours it); only sent when set.
+  if (
+    typeof cfg.presence_penalty === "number" &&
+    Number.isFinite(cfg.presence_penalty)
+  )
+    out.presence_penalty = cfg.presence_penalty;
   if (Number.isInteger(cfg.seed) && cfg.seed >= 0) out.seed = cfg.seed;
   return out;
 }

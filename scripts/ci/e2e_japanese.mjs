@@ -106,6 +106,7 @@ async function main() {
     warm_p95_ms: null,
     grounded: false,
     reasons: [],
+    chats: [],
     source_count: 0,
     ja_ratio: 0,
   };
@@ -174,6 +175,26 @@ async function main() {
     console.log(
       `[e2e] chat ${i + 1} ms=${ms} ok=${g.ok} think=${chunks.some((c) => typeof c?.textResponse === "string" && c.textResponse.includes("<think>"))} jaRatio=${g.jaRatio.toFixed(3)} sources=${g.sourceCount} reasons=${JSON.stringify(g.reasons)} visible="${answerText(chunks).slice(0, 160).replace(/\s+/g, " ")}"`
     );
+    {
+      // Raw stream text (incl. <think>) for every chat: diagnosis only, not a gate.
+      const raw = chunks
+        .map((c) => (typeof c?.textResponse === "string" ? c.textResponse : ""))
+        .join("");
+      result.chats.push({
+        index: i,
+        ms,
+        ok: g.ok,
+        think: raw.includes("<think>"),
+        think_closed: raw.includes("</think>"),
+        reasons: g.reasons,
+        visible: answerText(chunks).slice(0, 3000),
+        raw: raw.slice(0, 12000),
+      });
+      if (!g.ok)
+        console.log(
+          `[e2e] chat ${i + 1} raw (${raw.length} chars, tail): ${raw.slice(-1500).replace(/\s+/g, " ")}`
+        );
+    }
     if (i === 0) {
       result.source_count = g.sourceCount;
       result.ja_ratio = g.jaRatio;

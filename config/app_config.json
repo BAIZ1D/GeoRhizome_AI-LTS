@@ -77,10 +77,11 @@
       "prompt_limit": 5600
     },
     "sampling": {
-      "temperature": 0.6,
+      "temperature": 0.3,
       "top_p": 0.95,
       "top_k": 20,
       "min_p": 0.0,
+      "presence_penalty": 0.0,
       "send_llamacpp_fields": true,
       "seed": 42
     },

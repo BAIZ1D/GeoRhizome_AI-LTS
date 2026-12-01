@@ -172,7 +172,7 @@ async function main() {
     else result.warm_ms.push(ms);
     const g = assertGrounded({ chunks, manifest });
     console.log(
-      `[e2e] chat ${i + 1} ms=${ms} ok=${g.ok} jaRatio=${g.jaRatio.toFixed(3)} sources=${g.sourceCount} reasons=${JSON.stringify(g.reasons)} visible="${answerText(chunks).slice(0, 160).replace(/\s+/g, " ")}"`
+      `[e2e] chat ${i + 1} ms=${ms} ok=${g.ok} think=${chunks.some((c) => typeof c?.textResponse === "string" && c.textResponse.includes("<think>"))} jaRatio=${g.jaRatio.toFixed(3)} sources=${g.sourceCount} reasons=${JSON.stringify(g.reasons)} visible="${answerText(chunks).slice(0, 160).replace(/\s+/g, " ")}"`
     );
     if (i === 0) {
       result.source_count = g.sourceCount;

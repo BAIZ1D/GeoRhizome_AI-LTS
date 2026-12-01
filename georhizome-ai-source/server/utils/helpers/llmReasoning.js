@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const FALLBACK = { enabled: true, soft_switch: "/think" };
+const FALLBACK = { enabled: true, soft_switch: "/think", forced_open: false };
 
 function resolveConfigPath() {
   const containerPath = "/config/app_config.json";
@@ -25,12 +25,17 @@ function resolveConfigPath() {
  */
 function loadLlmReasoning(configPath) {
   let cfg = {};
+  let template = {};
   try {
     const p = configPath || resolveConfigPath();
-    if (fs.existsSync(p))
-      cfg = JSON.parse(fs.readFileSync(p, "utf-8"))?.llm?.reasoning || {};
+    if (fs.existsSync(p)) {
+      const llm = JSON.parse(fs.readFileSync(p, "utf-8"))?.llm || {};
+      cfg = llm.reasoning || {};
+      template = llm.chat_template || {};
+    }
   } catch {
     cfg = {};
+    template = {};
   }
   const enabled =
     typeof cfg.enabled === "boolean" ? cfg.enabled : FALLBACK.enabled;
@@ -38,7 +43,28 @@ function loadLlmReasoning(configPath) {
     typeof cfg.soft_switch === "string" && cfg.soft_switch.trim()
       ? cfg.soft_switch.trim()
       : FALLBACK.soft_switch;
-  return { enabled, soft_switch: sw };
+  // forced_open: the launcher's chat template (llm.chat_template) already ends
+  // the prompt with "<think>\n", so the completion starts inside the reasoning
+  // block and carries only the closing </think>.
+  const forced_open =
+    enabled &&
+    cfg.forced_open === true &&
+    template?.enabled !== false &&
+    typeof template?.hf_tokenizer_config === "string" &&
+    template.hf_tokenizer_config.trim().length > 0;
+  return { enabled, soft_switch: sw, forced_open };
+}
+
+/**
+ * Restores the opening <think> the template put in the prompt, so stored and
+ * displayed text has a balanced <think>..</think> block.
+ * @param {string} text completion content
+ * @param {{forced_open?:boolean}} reasoning
+ */
+function restoreThinkOpen(text, reasoning) {
+  if (typeof text !== "string" || !reasoning?.forced_open) return text;
+  if (/<think>/i.test(text) || !/<\/think>/i.test(text)) return text;
+  return `<think>${text}`;
 }
 
 /**
@@ -71,4 +97,9 @@ function groundingReminder(userPrompt) {
   return "Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then answer briefly.\n";
 }
 
-module.exports = { loadLlmReasoning, applySoftSwitch, groundingReminder };
+module.exports = {
+  loadLlmReasoning,
+  applySoftSwitch,
+  groundingReminder,
+  restoreThinkOpen,
+};

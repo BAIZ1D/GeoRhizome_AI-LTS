@@ -148,7 +148,7 @@ def token_budget(profile: Dict[str, Any]) -> Dict[str, int]:
 
 
 def cmd_llm_args(degrade: bool = False) -> int:
-    print(" ".join(ram_profile.llm_cli_args(current_profile(), degrade=degrade)))
+    print(ram_profile.cli_join(ram_profile.llm_cli_args(current_profile(), degrade=degrade)))
     return 0
 
 

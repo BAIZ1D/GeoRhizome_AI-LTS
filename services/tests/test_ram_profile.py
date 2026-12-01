@@ -47,12 +47,13 @@ def test_wide_candidate_fixed_point(cfg):
 
 def test_cli_args_q8(cfg):
     p = rp.resolve_profile(8.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p) == ["--n_ctx", "8192", "--logits_all", "False", "--type_k", "8", "--type_v", "8", "--flash_attn", "True"]
+    assert rp.llm_cli_args(p) == ["--n_ctx", "8192", "--logits_all", "False"] + ["--chat_format", "hf-tokenizer-config", "--hf_tokenizer_config_path", os.path.join(REPO_CONFIG, "chat_templates", "qwen3_thinking.tokenizer_config.json")] + [
+        "--type_k", "8", "--type_v", "8", "--flash_attn", "True"]
 
 
 def test_cli_args_default(cfg):
     p = rp.resolve_profile(16.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p) == ["--n_ctx", "16384", "--logits_all", "False"]
+    assert rp.llm_cli_args(p) == ["--n_ctx", "16384", "--logits_all", "False"] + ["--chat_format", "hf-tokenizer-config", "--hf_tokenizer_config_path", os.path.join(REPO_CONFIG, "chat_templates", "qwen3_thinking.tokenizer_config.json")]
 
 
 def test_type_v_never_without_flash():
@@ -62,7 +63,51 @@ def test_type_v_never_without_flash():
 
 def test_degrade_keeps_n_ctx(cfg):
     p = rp.resolve_profile(8.0, False, cfg, REPO_CONFIG)
-    assert rp.llm_cli_args(p, degrade=True) == ["--n_ctx", "8192", "--logits_all", "False"]
+    assert rp.llm_cli_args(p, degrade=True) == ["--n_ctx", "8192", "--logits_all", "False"] + ["--chat_format", "hf-tokenizer-config", "--hf_tokenizer_config_path", os.path.join(REPO_CONFIG, "chat_templates", "qwen3_thinking.tokenizer_config.json")]
+
+
+def test_chat_template_missing_or_disabled(cfg, tmp_path):
+    c = copy.deepcopy(cfg)
+    c["llm"]["chat_template"]["hf_tokenizer_config"] = "nope.json"
+    assert rp.resolve_chat_template(c, str(tmp_path)) is None
+    c["llm"]["chat_template"] = {"enabled": False, "chat_format": "hf-tokenizer-config", "hf_tokenizer_config": "x"}
+    assert rp.resolve_chat_template(c, REPO_CONFIG) is None
+    c["llm"]["chat_template"] = {"chat_format": "chatml", "hf_tokenizer_config": "chat_templates/qwen3_thinking.tokenizer_config.json"}
+    assert rp.resolve_chat_template(c, REPO_CONFIG) is None
+    del c["llm"]["chat_template"]
+    p = rp.resolve_profile(16.0, False, c, REPO_CONFIG)
+    assert rp.llm_cli_args(p) == ["--n_ctx", "16384", "--logits_all", "False"]
+
+
+def test_thinking_template_opens_think():
+    """Rendered with the same jinja2 settings llama-cpp-python 0.3.19 uses (hf-tokenizer-config)."""
+    jinja2 = pytest.importorskip("jinja2")
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+    with open(os.path.join(REPO_CONFIG, "chat_templates", "qwen3_thinking.tokenizer_config.json"), encoding="utf-8") as f:
+        tc = json.load(f)
+    assert tc["eos_token"] == "<|im_end|>" and tc["bos_token"]
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(tc["chat_template"])
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "<think>x</think>\n\na1"},
+        {"role": "user", "content": [{"type": "text", "text": "q2"}, {"type": "image_url", "image_url": {"url": "u"}}]},
+        {"role": "assistant", "content": ""},  # appended by hf_tokenizer_config_to_chat_formatter
+    ]
+    out = env.render(messages=msgs, bos_token=tc["bos_token"], eos_token=tc["eos_token"])
+    assert out == (
+        "<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nq1<|im_end|>\n"
+        "<|im_start|>assistant\na1<|im_end|>\n<|im_start|>user\nq2<|im_end|>\n"
+        "<|im_start|>assistant\n<think>\n"
+    )
+
+
+def test_cli_join_quotes_on_windows(monkeypatch):
+    monkeypatch.setattr(rp, "IS_WINDOWS", True)
+    assert rp.cli_join(["--a", "C:\\Users\\A B\\t.json"]) == '--a "C:\\Users\\A B\\t.json"'
+    monkeypatch.setattr(rp, "IS_WINDOWS", False)
+    assert rp.cli_join(["--a", "/x/y"]) == "--a /x/y"
 
 
 @pytest.mark.parametrize("kv,n", [("q4_0", 8192), ("q8_0; rm", 8192), (None, 512), (None, 999999), (None, "8192")])

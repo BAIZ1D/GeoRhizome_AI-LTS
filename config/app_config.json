@@ -86,7 +86,13 @@
     },
     "reasoning": {
       "enabled": true,
-      "soft_switch": "/think"
+      "soft_switch": "/think",
+      "forced_open": true
+    },
+    "chat_template": {
+      "enabled": true,
+      "chat_format": "hf-tokenizer-config",
+      "hf_tokenizer_config": "chat_templates/qwen3_thinking.tokenizer_config.json"
     }
   },
   "paths": {

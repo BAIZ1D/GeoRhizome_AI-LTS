@@ -30,6 +30,32 @@ FALLBACK_CANDIDATES = {"low": 15, "medium": 30, "high": 30}
 
 KV_TYPES = {"f16": "1", "q8_0": "8"}  # llama_cpp.server expects GGML type ids
 N_CTX_MIN, N_CTX_MAX = 1024, 131072
+# llama-cpp-python 0.3.19 chat formats that read a tokenizer_config.json (llm.chat_template).
+CHAT_FORMATS_WITH_CONFIG = {"hf-tokenizer-config"}
+
+
+def resolve_chat_template(cfg: Optional[Dict[str, Any]], config_dir: Optional[str] = None) -> Optional[Dict[str, str]]:
+    """llm.chat_template -> {"chat_format", "path"} (absolute) or None.
+
+    Qwen3 thinking cannot be enabled through llama-cpp-python 0.3.19's GGUF
+    template (no enable_thinking kwarg), so the launchers pass a tokenizer_config
+    whose generation prompt opens the assistant turn with "<think>\n". Missing
+    or invalid config -> None (server falls back to the GGUF template, logged).
+    """
+    ct = ((cfg or {}).get("llm") or {}).get("chat_template")
+    if not isinstance(ct, dict) or ct.get("enabled") is False:
+        return None
+    fmt = ct.get("chat_format")
+    rel = ct.get("hf_tokenizer_config")
+    if fmt not in CHAT_FORMATS_WITH_CONFIG or not isinstance(rel, str) or not rel.strip():
+        log.warning("llm.chat_template ignored (chat_format=%r, hf_tokenizer_config=%r)", fmt, rel)
+        return None
+    path = rel if os.path.isabs(rel) else os.path.join(config_dir or get_config_dir(), rel)
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        log.warning("llm.chat_template file missing: %s; using the GGUF template", path)
+        return None
+    return {"chat_format": fmt, "path": path}
 
 
 def low_ram_max_gb(cfg: Optional[Dict[str, Any]]) -> float:
@@ -128,6 +154,7 @@ def resolve_profile(
         "max_tokens": int(max_tokens),
         "prompt_limit": int(prompt_limit),
         "candidate_count": candidate_count,
+        "chat_template": resolve_chat_template(cfg, config_dir),
     }
 
 
@@ -142,6 +169,9 @@ def llm_cli_args(profile: Dict[str, Any], degrade: bool = False) -> List[str]:
     # llama_cpp.server defaults logits_all=True: an n_ctx x n_vocab float32 array
     # (8192 x 151936 = 4.6 GB, 16384 = 9.3 GB). Nothing here uses logprobs.
     args: List[str] = ["--n_ctx", str(n_ctx), "--logits_all", "False"]
+    ct = profile.get("chat_template")
+    if isinstance(ct, dict) and ct.get("chat_format") in CHAT_FORMATS_WITH_CONFIG and ct.get("path"):
+        args += ["--chat_format", ct["chat_format"], "--hf_tokenizer_config_path", ct["path"]]
     if degrade:
         return args
     flash = bool(profile.get("flash_attn"))
@@ -154,13 +184,31 @@ def llm_cli_args(profile: Dict[str, Any], degrade: bool = False) -> List[str]:
     return args
 
 
+def cli_join(args: List[str]) -> str:
+    """Join argv for a launcher's unquoted %LLM_ARGS% / $LLM_ARGS expansion.
+
+    cmd.exe honours double quotes, so Windows paths with spaces are quoted.
+    POSIX shells word-split $LLM_ARGS without quote removal: a path with
+    whitespace cannot survive, so it is logged (install under a space-free home).
+    """
+    out: List[str] = []
+    for a in args:
+        if any(ch.isspace() for ch in a):
+            if IS_WINDOWS:
+                a = f'"{a}"'
+            else:
+                log.warning("llm arg contains whitespace and will be split by the shell: %s", a)
+        out.append(a)
+    return " ".join(out)
+
+
 def _main(argv: List[str]) -> int:
     cfg = load_app_config()
     ram = detect_ram_gb()
     accel = IS_APPLE_SILICON
     profile = resolve_profile(ram, accel, cfg)
     if "--args" in argv:
-        print(" ".join(llm_cli_args(profile, degrade="--degrade" in argv)))
+        print(cli_join(llm_cli_args(profile, degrade="--degrade" in argv)))
     else:
         print(json.dumps(profile))
     return 0

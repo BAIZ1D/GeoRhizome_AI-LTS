@@ -15,6 +15,7 @@ const {
   loadLlmReasoning,
   applySoftSwitch,
   groundingReminder,
+  restoreThinkOpen,
 } = require("../../helpers/llmReasoning");
 
 class GenericOpenAiLLM {
@@ -257,7 +258,7 @@ class GenericOpenAiLLM {
       message.reasoning_content.trim().length > 0
     )
       textResponse = `<think>${message.reasoning_content}</think>${textResponse}`;
-    return textResponse;
+    return restoreThinkOpen(textResponse, loadLlmReasoning());
   }
 
   /**
@@ -377,7 +378,9 @@ class GenericOpenAiLLM {
       };
       response.on("close", handleAbort);
 
-      let isThinkingState = false;
+      // Template-forced thinking (llm.chat_template): the stream starts inside
+      // <think> without emitting the tag itself.
+      let isThinkingState = loadLlmReasoning().forced_open === true;
 
       try {
         for await (const chunk of stream) {

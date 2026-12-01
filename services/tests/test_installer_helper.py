@@ -81,12 +81,17 @@ def test_llm_args_low_and_high(tmp_config_dir, monkeypatch, capsys):
     _mock_ram(monkeypatch, 8.0)
     assert gs.cmd_llm_args() == 0
     out = capsys.readouterr().out.strip()
-    assert out == "--n_ctx 8192 --logits_all False --type_k 8 --type_v 8 --flash_attn True"
+    # Thinking chat template (llm.chat_template) is passed on every tier, also degraded.
+    tpl = gs.ram_profile.resolve_chat_template(gs.ram_profile.load_app_config(gs.current_profile.__defaults__[0]),
+                                               gs.current_profile.__defaults__[0])
+    assert tpl is not None
+    ct = f"--chat_format hf-tokenizer-config --hf_tokenizer_config_path {tpl['path']}"
+    assert out == f"--n_ctx 8192 --logits_all False {ct} --type_k 8 --type_v 8 --flash_attn True"
     gs.cmd_llm_args(degrade=True)
-    assert capsys.readouterr().out.strip() == "--n_ctx 8192 --logits_all False"
+    assert capsys.readouterr().out.strip() == f"--n_ctx 8192 --logits_all False {ct}"
     _mock_ram(monkeypatch, 16.0)
     gs.cmd_llm_args()
-    assert capsys.readouterr().out.strip() == "--n_ctx 16384 --logits_all False"
+    assert capsys.readouterr().out.strip() == f"--n_ctx 16384 --logits_all False {ct}"
 
 
 def test_write_env_and_migrate_token_budget(tmp_config_dir, tmp_path, monkeypatch):

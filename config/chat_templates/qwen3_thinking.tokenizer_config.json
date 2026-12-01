@@ -1,0 +1,6 @@
+{
+  "_comment": "Qwen3 ChatML template for llama_cpp.server --chat_format hf-tokenizer-config. llama-cpp-python 0.3.19 cannot pass enable_thinking, so the generation prompt opens the assistant turn with '<think>\\n' (forced thinking). Prior assistant turns keep only the text after </think>, as in the official Qwen3 template. bos_token is unused by the template; it must be a non-empty string because the server uses it as a stop string.",
+  "chat_template": "{%- for message in messages -%}{%- if message.content is string -%}{%- set c = message.content -%}{%- elif message.content -%}{%- set c = message.content | map(attribute='text') | select | join('') -%}{%- else -%}{%- set c = '' -%}{%- endif -%}{%- if message.role == 'assistant' and loop.last and not c -%}{{ '<|im_start|>assistant\\n<think>\\n' }}{%- else -%}{%- if message.role == 'assistant' and '</think>' in c -%}{%- set c = c.split('</think>')[-1].lstrip('\\n') -%}{%- endif -%}{{ '<|im_start|>' + message.role + '\\n' + c + '<|im_end|>\\n' }}{%- endif -%}{%- endfor -%}",
+  "bos_token": "<|endoftext|>",
+  "eos_token": "<|im_end|>"
+}

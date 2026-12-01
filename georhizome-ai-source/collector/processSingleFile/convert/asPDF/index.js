@@ -39,9 +39,14 @@ async function asPdf({
     const { exec } = require("child_process");
     const util = require("util");
     const execPromise = util.promisify(exec);
-    const { stdout } = await execPromise(command, {
+    const { stdout, stderr } = await execPromise(command, {
       maxBuffer: 1024 * 1024 * 200,
     });
+    // Surface pipeline diagnostics (per-page OCR errors, pass confidences) in collector logs.
+    if (stderr && stderr.trim().length > 0)
+      console.log(
+        `[asPDF] OCR pipeline stderr:\n${stderr.trim().slice(0, 4000)}`
+      );
     if (stdout && stdout.trim().length > 0) {
       content = stdout;
       parsedViaMarkItDown = true;

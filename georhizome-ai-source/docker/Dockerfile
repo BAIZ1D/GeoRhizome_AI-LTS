@@ -131,6 +131,19 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
 FROM build-${TARGETARCH} AS build
 RUN echo "Running common build flow of AnythingLLM image for all architectures"
 
+# OCR accuracy: replace the distro jpn/jpn_vert traineddata with tessdata_best
+# (pinned commit + SHA256). The distro models misread 吾輩は猫 as 吾草は獲.
+ARG TESSDATA_BEST_COMMIT=e12c65a915945e4c28e237a9b52bc4a8f39a0cec
+RUN set -eu; TD="$(dirname "$(dpkg -L tesseract-ocr-jpn | /usr/bin/grep '/jpn.traineddata$')")"; \
+    for spec in "jpn:36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79" \
+                "jpn_vert:1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548"; do \
+      name="${spec%%:*}"; sha="${spec#*:}"; \
+      curl -fsSL -o "/tmp/${name}.traineddata" "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${TESSDATA_BEST_COMMIT}/${name}.traineddata"; \
+      echo "${sha}  /tmp/${name}.traineddata" | sha256sum -c -; \
+      mv "/tmp/${name}.traineddata" "${TD}/${name}.traineddata"; \
+    done; \
+    chmod 0644 "${TD}"/jpn*.traineddata; echo "tessdata_best installed in ${TD}"
+
 USER anythingllm
 WORKDIR /app
 

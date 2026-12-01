@@ -201,10 +201,10 @@ Write-Host "[STEP] ネイティブOCR (Tesseract / PyMuPDF) を構成してい�
 $TesseractChocoVersion = "5.5.3.20260724"
 $TesseractExeUrl = "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
 $TesseractExeSha256 = "c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9"
-$TessdataBase = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd"
+$TessdataBase = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec"
 $TessdataSha256 = @{
-    "jpn.traineddata"      = "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d"
-    "jpn_vert.traineddata" = "bf1e2640954691797e2dc14f38533e601b59ee37958698ae0f0b81dc6f09c71b"
+    "jpn.traineddata"      = "36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79"
+    "jpn_vert.traineddata" = "1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548"
 }
 
 function Test-FileSha256([string]$Path, [string]$Expected) {

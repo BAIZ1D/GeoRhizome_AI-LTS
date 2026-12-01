@@ -15,7 +15,7 @@ import re
 import io
 import json
 import unicodedata
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import fitz  # PyMuPDF
 import pymupdf4llm
 import pytesseract
@@ -38,7 +38,8 @@ def load_ocr_config():
         "horizontal_psm": "--psm 6",
         "lang_horizontal": "jpn",
         "lang_vertical": "jpn_vert+jpn",
-        "pass_confidence_margin": 5.0
+        "pass_confidence_margin": 5.0,
+        "tessdata_dirs": []
     }
     
     if os.path.exists(config_path):
@@ -151,6 +152,29 @@ def ocr_text_and_confidence(img, lang: str, config: str) -> Tuple[str, Optional[
     return text, (sum(confs) / len(confs) if confs else None)
 
 
+def resolve_tessdata_dir(cfg: Dict[str, Any]) -> Optional[str]:
+    """TESSDATA_PREFIX wins; else first configured dir (~ expanded) holding jpn.traineddata.
+
+    Processes started before install.ps1 set the User-scope TESSDATA_PREFIX (or by a launcher
+    with a stale environment) otherwise fall back to Tesseract's built-in dir, which lacks jpn.
+    """
+    if os.environ.get("TESSDATA_PREFIX"):
+        return None
+    for cand in cfg.get("tessdata_dirs") or []:
+        d = os.path.expanduser(str(cand))
+        if os.path.isfile(os.path.join(d, "jpn.traineddata")):
+            return d
+    return None
+
+
+def apply_tessdata_dir(cfg: Dict[str, Any]) -> None:
+    """Export the resolved dir as TESSDATA_PREFIX for the tesseract subprocesses (no CLI quoting)."""
+    tessdata_dir = resolve_tessdata_dir(cfg)
+    if tessdata_dir:
+        os.environ["TESSDATA_PREFIX"] = tessdata_dir
+        sys.stderr.write(f"[markitdown_ocr] TESSDATA_PREFIX unset; using {tessdata_dir}\n")
+
+
 def ocr_pdf_page(page, page_num: int) -> str:
     """Render a PDF page to image and perform Dual-PSM (Horizontal + Vertical) Tesseract OCR."""
     cfg = load_ocr_config()
@@ -254,6 +278,7 @@ def main():
 
     pdf_path = sys.argv[1]
     route_parser_messages_to_stderr()
+    apply_tessdata_dir(load_ocr_config())
     result_md = process_pdf(pdf_path)
     print(result_md)
 

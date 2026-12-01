@@ -87,3 +87,15 @@ def test_ocr_text_and_confidence_rebuilds_lines(monkeypatch):
     text, conf = m.ocr_text_and_confidence(None, "jpn", "--psm 6")
     assert text == "吾輩は 猫である。\n\n名前は"
     assert abs(conf - (90 + 86.5 + 92) / 3) < 1e-9
+
+
+def test_tessdata_dir_fallback_only_when_prefix_unset(tmp_path, monkeypatch):
+    m = _load()
+    (tmp_path / "jpn.traineddata").write_bytes(b"x")
+    cfg = {"tessdata_dirs": [str(tmp_path / "missing"), str(tmp_path)]}
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+    assert m.resolve_tessdata_dir(cfg) == str(tmp_path)
+    m.apply_tessdata_dir(cfg)
+    assert os.environ["TESSDATA_PREFIX"] == str(tmp_path)
+    monkeypatch.setenv("TESSDATA_PREFIX", "/already/set")
+    assert m.resolve_tessdata_dir(cfg) is None

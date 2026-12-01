@@ -99,7 +99,10 @@
     "horizontal_psm": "--psm 6",
     "lang_horizontal": "jpn",
     "lang_vertical": "jpn_vert+jpn",
-    "pass_confidence_margin": 5.0
+    "pass_confidence_margin": 5.0,
+    "tessdata_dirs": [
+      "~/.georhizome/tessdata"
+    ]
   },
   "knowledge_sync": {
     "repo": "BAIZ1D/GeoRhizome_AI-LTS",

@@ -14,6 +14,7 @@ const { loadLlmSampling } = require("../../helpers/llmSampling");
 const {
   loadLlmReasoning,
   applySoftSwitch,
+  groundingReminder,
 } = require("../../helpers/llmReasoning");
 
 class GenericOpenAiLLM {
@@ -129,11 +130,7 @@ class GenericOpenAiLLM {
         .map((text, i) => {
           return `[CONTEXT ${i}]:\n${text}\n[END CONTEXT ${i}]\n\n`;
         })
-        .join("") +
-      // Recency reminder: small local models drop the system directive placed before long context.
-      "Answer only from the context above. Start with the full sentence from the context that supports the answer, quoted verbatim, then answer briefly in the user's language.\n" +
-      // The default LLM is a Japanese fine-tune; it follows Japanese instructions more reliably.
-      "回答の冒頭で、根拠となる文を文脈から一字一句そのまま「」で引用し、その後に簡潔に答えてください。\n"
+        .join("")
     );
   }
 
@@ -213,7 +210,9 @@ class GenericOpenAiLLM {
   }) {
     const prompt = {
       role: "system",
-      content: `${systemPrompt}${this.#appendContext(contextTexts)}`,
+      content: `${systemPrompt}${this.#appendContext(contextTexts)}${
+        contextTexts?.length ? groundingReminder(userPrompt) : ""
+      }`,
     };
     return [
       prompt,

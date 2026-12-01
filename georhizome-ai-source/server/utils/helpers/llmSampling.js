@@ -28,7 +28,7 @@ function num(v, fallback) {
 
 /**
  * @param {string} [configPath] optional app_config.json path (tests)
- * @returns {{temperature:number, top_p:number, top_k?:number, min_p?:number}}
+ * @returns {{temperature:number, top_p:number, top_k?:number, min_p?:number, seed?:number}}
  */
 function loadLlmSampling(configPath) {
   let cfg = {};
@@ -49,6 +49,9 @@ function loadLlmSampling(configPath) {
     out.top_k = num(cfg.top_k, FALLBACK.top_k);
     out.min_p = num(cfg.min_p, FALLBACK.min_p);
   }
+  // Fixed per-request seed (llama-cpp-python otherwise seeds randomly at model load, so
+  // identical prompts gave different answers across runs). Integer only; omitted if unset.
+  if (Number.isInteger(cfg.seed) && cfg.seed >= 0) out.seed = cfg.seed;
   return out;
 }
 

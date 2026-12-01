@@ -28,13 +28,20 @@ describe("loadLlmSampling", () => {
       min_p: 0.02,
     });
   });
-  test("real config yields 0.6/0.95/20/0", () => {
+  test("real config yields 0.6/0.95/20/0 with fixed seed", () => {
     expect(loadLlmSampling(REAL_CFG)).toEqual({
       temperature: 0.6,
       top_p: 0.95,
       top_k: 20,
       min_p: 0,
+      seed: 42,
     });
+  });
+  test("seed only when a non-negative integer", () => {
+    expect(loadLlmSampling(tmpCfg({ seed: 7 })).seed).toBe(7);
+    expect(loadLlmSampling(tmpCfg({ seed: 1.5 }))).not.toHaveProperty("seed");
+    expect(loadLlmSampling(tmpCfg({ seed: -1 }))).not.toHaveProperty("seed");
+    expect(loadLlmSampling(tmpCfg({}))).not.toHaveProperty("seed");
   });
   test("missing file falls back", () => {
     expect(loadLlmSampling("/nonexistent/x.json")).toEqual({

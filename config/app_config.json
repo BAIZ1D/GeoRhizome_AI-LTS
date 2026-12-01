@@ -81,7 +81,8 @@
       "top_p": 0.95,
       "top_k": 20,
       "min_p": 0.0,
-      "send_llamacpp_fields": true
+      "send_llamacpp_fields": true,
+      "seed": 42
     },
     "reasoning": {
       "enabled": true,

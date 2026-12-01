@@ -54,4 +54,21 @@ function applySoftSwitch(userContent, reasoning) {
   return `${userContent} ${reasoning.soft_switch}`;
 }
 
-module.exports = { loadLlmReasoning, applySoftSwitch };
+const JA_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
+
+/**
+ * Post-context reminder written in the question's language. A bilingual/English
+ * reminder right before generation pulled Japanese questions into English
+ * answers (16-14 run 46578667083), so only one language is ever emitted.
+ * @param {string|Array} userPrompt
+ */
+function groundingReminder(userPrompt) {
+  const text = Array.isArray(userPrompt)
+    ? userPrompt.map((p) => p?.text || "").join(" ")
+    : String(userPrompt || "");
+  if (JA_RE.test(text))
+    return "上の文脈だけを根拠に、日本語で答えてください。根拠となる文を文脈から一字一句そのまま「」で引用し、その後に簡潔に答えてください。\n";
+  return "Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then answer briefly.\n";
+}
+
+module.exports = { loadLlmReasoning, applySoftSwitch, groundingReminder };

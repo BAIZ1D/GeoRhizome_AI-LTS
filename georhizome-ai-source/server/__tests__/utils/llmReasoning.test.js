@@ -4,6 +4,7 @@ const path = require("path");
 const {
   loadLlmReasoning,
   applySoftSwitch,
+  groundingReminder,
 } = require("../../utils/helpers/llmReasoning");
 
 function writeCfg(obj) {
@@ -45,5 +46,14 @@ describe("llmReasoning", () => {
     const off = { enabled: false, soft_switch: "/think" };
     expect(applySoftSwitch("質問です", off)).toBe("質問です");
     expect(applySoftSwitch(["array"], on)).toEqual(["array"]);
+  });
+
+  test("groundingReminder uses only the question's language", () => {
+    const ja = groundingReminder("冒頭の一文は？");
+    expect(/日本語で答えて/.test(ja)).toBe(true);
+    expect(/[A-Za-z]/.test(ja)).toBe(false);
+    const en = groundingReminder("Who is the narrator?");
+    expect(/in English/.test(en)).toBe(true);
+    expect(/[\u3040-\u30ff]/.test(en)).toBe(false);
   });
 });

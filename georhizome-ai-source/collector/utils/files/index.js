@@ -146,7 +146,9 @@ function writeToServerDocuments({
     // relative location string that can be passed into the /update-embeddings api
     // that will work since we know the location exists and since we only allow
     // 1-level deep folders this will always work. This still works for integrations like GitHub and YouTube.
-    location: destinationFilePath.split("/").slice(-2).join("/"),
+    // Split on both separators: on Windows path.resolve yields backslashes, and
+    // splitting on "/" alone returned the absolute path (empty workspace_documents.filename).
+    location: destinationFilePath.split(/[\\/]/).slice(-2).join("/"),
     isDirectUpload: options.parseOnly || false,
   };
 }

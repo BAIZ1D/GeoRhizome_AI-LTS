@@ -127,12 +127,12 @@ const Document = {
       }
 
       const docId = uuidv4();
-      // NOTE: `path.split("/")[1]` below is a known filename quirk (Pitfall 7);
+      // NOTE: filename = last segment of docpath, split on "/" or "\\" (Windows, Pitfall 7);
       // the knowledge-sync importer sets filename itself (handled in Plan 05).
       const { pageContent: _pageContent, ...metadata } = data;
       const newDoc = {
         docId,
-        filename: path.split("/")[1],
+        filename: path.split(/[\\/]/).pop(),
         docpath: path,
         workspaceId: workspace.id,
         metadata: JSON.stringify(metadata),
@@ -178,6 +178,10 @@ const Document = {
         });
       } catch (error) {
         console.error(error.message);
+        // Without the workspace_documents row the doc is not retrievable; report it as failed
+        // instead of silently claiming success (Windows docpath bug, 16-14 run 6).
+        failedToEmbed.push(metadata?.title || newDoc.filename);
+        errors.add("Failed to save document record");
         emitProgress(workspace.slug, {
           type: "doc_failed",
           ...docProgress,

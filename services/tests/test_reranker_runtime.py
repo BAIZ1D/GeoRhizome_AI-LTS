@@ -257,3 +257,40 @@ def test_build_passes_revision_only_for_default(fake_ce):
     rr.build_reranker(_cfg(model_name="M", revision="sha1"), tier, factory=fake_ce,
                       accel=(False, False), env={"RERANKER_MODEL_PREF": "other/x"}, active={})
     assert "revision" not in fake_ce.instances[-1].kwargs
+
+
+# ---- D-17: CPU-only medium-tier override --------------------------------
+def test_medium_tier_yaml_has_cpu_overrides():
+    t = rr.load_tiers_doc(REPO_CONFIG)["tiers"]
+    assert t["medium"]["cpu_overrides"] == {"candidate_count": 15, "batch_size": 4}
+    assert "cpu_overrides" not in t["low"] and "cpu_overrides" not in t["high"]
+
+
+@pytest.mark.parametrize("device,cc,bs", [("cpu", 15, 4), ("cuda", 30, 8), ("mps", 30, 8)])
+def test_apply_cpu_overrides_medium(device, cc, bs):
+    eff = rr.apply_device_overrides(_tiers()["medium"], device)
+    assert (eff["candidate_count"], eff["batch_size"]) == (cc, bs)
+    assert rr.effective_candidate_count(eff, {"wide_candidate_count": 30}) == cc
+
+
+@pytest.mark.parametrize("name", ["low", "high"])
+@pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
+def test_apply_cpu_overrides_other_tiers_unchanged(name, device):
+    t = _tiers()[name]
+    eff = rr.apply_device_overrides(t, device)
+    assert (eff["candidate_count"], eff["batch_size"]) == (t["candidate_count"], t["batch_size"])
+
+
+def test_apply_cpu_overrides_does_not_mutate():
+    t = {"batch_size": 8, "candidate_count": 30, "cpu_overrides": {"batch_size": 4, "candidate_count": 15}}
+    rr.apply_device_overrides(t, "cpu")
+    assert t["batch_size"] == 8 and t["candidate_count"] == 30
+
+
+def test_build_cpu_applies_overrides(fake_ce):
+    tier = {"name": "medium", "model": "M", "precision": "fp16", "batch_size": 8, "device": "auto",
+            "candidate_count": 30, "cpu_overrides": {"candidate_count": 15, "batch_size": 4}}
+    _, info = rr.build_reranker(_cfg(), tier, factory=fake_ce, accel=(False, False), env={}, active={})
+    assert info["batch_size"] == 4 and info["candidate_count"] == 15
+    _, info = rr.build_reranker(_cfg(), tier, factory=fake_ce, accel=(True, False), env={}, active={})
+    assert info["batch_size"] == 8 and info["candidate_count"] == 30

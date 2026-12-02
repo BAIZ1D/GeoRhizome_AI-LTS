@@ -8,6 +8,10 @@
 # (low tier: MPS on an 8 GB unified-memory Mac swaps the full stack into a kernel panic).
 # precision on cpu is always forced to fp32; mps fp16 requires a load-time self-test.
 # candidate_count is the hard server-side cap on candidates scored per /rerank call.
+# cpu_overrides (optional, any tier): keys merged over the tier only when the device
+# resolves to cpu (D-17). medium on CPU: run 46570713355 measured all warm calls
+# above reranker.timeout_ms at 30 candidates / batch 8, so CPU scores 15 / batch 4.
+# cuda/mps keep the tier values; reranker.timeout_ms and wide_candidate_count unchanged.
 model: "cl-nagoya/ruri-v3-reranker-310m"
 tiers:
   low:
@@ -23,6 +27,9 @@ tiers:
     batch_size: 8
     device: "auto"
     candidate_count: 30
+    cpu_overrides:
+      candidate_count: 15
+      batch_size: 4
   high:
     model: "cl-nagoya/ruri-v3-reranker-310m"
     precision: "fp32"

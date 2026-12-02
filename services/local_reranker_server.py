@@ -81,7 +81,9 @@ class Engine:
     def _tier(self) -> Dict[str, Any]:
         tiers = rr.load_tiers(self.config_dir)
         ram, has_cuda, has_mps = rr.detect_ram_and_accel()
-        return tiers[rr.resolve_tier(tiers, ram, has_cuda or has_mps)]
+        tier = tiers[rr.resolve_tier(tiers, ram, has_cuda or has_mps)]
+        device = rr.resolve_device(tier.get("device", "auto"), has_cuda, has_mps)
+        return rr.apply_device_overrides(tier, device)
 
     def planned(self) -> Dict[str, Any]:
         try:

@@ -91,6 +91,14 @@ def effective_candidate_count(tier_cfg: Optional[Dict[str, Any]], reranker_cfg: 
     return int((reranker_cfg or {}).get("wide_candidate_count") or 0)
 
 
+def apply_device_overrides(tier_cfg: Dict[str, Any], device: str) -> Dict[str, Any]:
+    """Copy of the tier with its optional ``cpu_overrides`` merged in when device is cpu (D-17)."""
+    out = dict(tier_cfg or {})
+    if device == "cpu" and isinstance(out.get("cpu_overrides"), dict):
+        out.update(out["cpu_overrides"])
+    return out
+
+
 def resolve_tier(
     tiers: Dict[str, Dict[str, Any]], ram_gb: float, has_accel: bool, low_ram_max_gb: Optional[float] = None
 ) -> str:
@@ -263,6 +271,7 @@ def build_reranker(
     model_id, source = resolve_model(env, active, tier.get("model"))
     revision = resolve_revision(model_id, cfg)
     device = resolve_device(tier.get("device", "auto"), has_cuda, has_mps)
+    tier = apply_device_overrides(tier, device)
     precision, msg = resolve_precision(tier.get("precision"), device)
     if msg:
         log.info("[Reranker] %s", msg)

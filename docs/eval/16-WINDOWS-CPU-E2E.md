@@ -27,6 +27,19 @@ the unedited output of `scripts/measure_memory_footprint.py`.
 | Tesseract / tessdata | choco tesseract 5.5.3.20260724 (elevated CI runner; per-user UB-Mannheim 5.4.0 otherwise); tessdata_best jpn/jpn_vert @ e12c65a |
 | llama-cpp-python | 0.3.19 (CPU wheel) |
 
+### Update: thinking forced at the server (commit 58d22b5)
+
+`llama_cpp.server` now starts with `--chat_format hf-tokenizer-config` and
+`config/chat_templates/qwen3_thinking.tokenizer_config.json`, so the assistant turn opens with
+`<think>`. `llm.sampling.temperature` was lowered from 0.6 to 0.3. Gates, fixture and question are unchanged.
+
+| Run (windows-cpu-e2e 46592077689) | Grounded | `<think>` | Chat cold | Chat warm p50 / p95 | Upload + OCR + embed |
+|---|---|---|---|---|---|
+| attempt 1 | PASS 9/9 (「吾輩は猫である。」) | 9/9 | 28,858 ms | ~21,100 / 33,696 ms | 42,681 ms |
+| attempt 2 | PASS 9/9 | 9/9 | 38,266 ms | ~27,600 / 36,728 ms | 48,389 ms |
+
+Thinking costs chat latency: warm p95 rose from 13.4 s to 34–37 s. The reranker and memory figures above come from run 46570713355 and were not measured again.
+
 Comparison baseline (15-09, 8 GB M1): warm p95 24,649.7 ms, 19 fallbacks ([15-MEM08-MEASUREMENT.md](15-MEM08-MEASUREMENT.md)).
 Thresholds are unchanged; the latency decision belongs to plan 16-15.
 

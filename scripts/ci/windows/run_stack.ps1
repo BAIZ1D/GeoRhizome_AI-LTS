@@ -1,4 +1,5 @@
-# Runs start -> E2E -> OCR assertion -> reranker metadata -> measurement -> teardown inside ONE
+# Runs launch (desktop shortcut target) -> start -> E2E -> OCR assertion -> reranker metadata -> measurement
+# -> persistence seed -> X-close/restart/verify (17-04) -> keypress teardown inside ONE
 # workflow step. The Actions runner kills every process started by a step when that step ends
 # (observed in run 4: bat, node, collector and all python services were dead one step later),
 # so the whole stack lifecycle must live in a single step. Teardown always runs last.
@@ -8,6 +9,9 @@ $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logs = Join-Path $env:USERPROFILE '.georhizome\logs'
 $failures = New-Object System.Collections.ArrayList
+$art = Join-Path $env:RUNNER_TEMP 'lifecycle-artifacts'
+New-Item -ItemType Directory -Force -Path $art | Out-Null
+$gr = Join-Path $env:USERPROFILE '.georhizome'
 
 function Invoke-Phase([string]$Name, [scriptblock]$Body) {
     Write-Host "::group::$Name"
@@ -30,7 +34,26 @@ function Invoke-Phase([string]$Name, [scriptblock]$Body) {
     return $true
 }
 
-$ok = Invoke-Phase 'Start services' { & (Join-Path $here 'start_services.ps1') -Root $Root }
+$ok = Invoke-Phase 'Ports free before launch' { & (Join-Path $here 'assert_ports_free.ps1') }
+
+# The launcher runs exactly as the desktop shortcut starts it (no GR_CI; docker shim; browser recorder).
+if ($ok) { $ok = Invoke-Phase 'Launch via desktop shortcut' { & (Join-Path $here 'launch_shortcut.ps1') -Tag '1' } }
+
+if ($ok) { $ok = Invoke-Phase 'Start services' { & (Join-Path $here 'start_services.ps1') -Root $Root } }
+
+if ($ok) {
+    $ok = Invoke-Phase 'Browser opened once, after the success line (G3)' {
+        $open = Join-Path $art 'open.log'
+        $stop = (Get-Date).AddSeconds(120)
+        while (-not (Test-Path $open) -and (Get-Date) -lt $stop) { Start-Sleep -Seconds 3 }
+        $lines = @(Get-Content $open -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })
+        if ($lines.Count -ne 1 -or $lines[0].Trim() -ne 'http://localhost:3001') { throw "open.log: $($lines -join ' | ')" }
+        $out = @(Get-Content (Join-Path $logs 'bat.out') -Encoding UTF8)
+        $i = [Array]::FindIndex([string[]]$out, [Predicate[string]]{ param($l) $l.StartsWith('[OPEN] ') })
+        if ($i -lt 1 -or -not $out[$i - 1].StartsWith('[SUCCESS]')) { throw "[OPEN] marker not right after the success line (index $i)" }
+        Write-Host "[OK] browser recorder: $($lines[0]) after: $($out[$i - 1])"
+    }
+}
 
 if ($ok) {
     $ok = Invoke-Phase 'Services alive' {
@@ -95,8 +118,44 @@ if ($ok) {
     })
 }
 
+# 17-04: native persistence + X-close. Seed after the E2E, then hard-kill the launcher, restart the DB
+# owner, relaunch through the shortcut and verify (all inside xclose_and_restart.ps1).
+if ($ok) {
+    $ok = Invoke-Phase 'Persistence seed' {
+        & node scripts/ci/persistence_check.mjs --phase seed --state (Join-Path $art 'persistence_state.json') --base http://127.0.0.1:3001
+    }
+}
+if ($ok) {
+    $ok = Invoke-Phase 'X-close teardown, node restart, relaunch, persistence verify (G4/G5)' {
+        & (Join-Path $here 'xclose_and_restart.ps1') -Root $Root
+    }
+}
+
 # Always tear down (stop flag -> bat exit -> ports free assertion), even after failures.
-[void](Invoke-Phase 'Teardown and assert ports free' { & (Join-Path $here 'stop_and_assert.ps1') -Root $Root })
+$shimBefore = 0
+$shimLog = Join-Path $art 'docker-shim-stack.log'
+if (Test-Path $shimLog) { $shimBefore = @(Get-Content $shimLog | Where-Object { $_ -like "$gr|compose down*" }).Count }
+$tornDown = Invoke-Phase 'Teardown and assert ports free' { & (Join-Path $here 'stop_and_assert.ps1') -Root $Root }
+
+# Keypress path (stop.flag stands in for Enter): the bat itself runs compose down and writes
+# shutdown.done, so the watchdog exits with shutdown-done and no second teardown.
+if ($ok -and $tornDown) {
+    [void](Invoke-Phase 'Keypress path: compose down + watchdog shutdown-done' {
+        $wd = Join-Path $logs 'watchdog.log'
+        $stop = (Get-Date).AddSeconds(30)
+        $last = ''
+        while ((Get-Date) -lt $stop) {
+            $last = (@(Get-Content $wd -ErrorAction SilentlyContinue) | Select-Object -Last 1)
+            if ($last -match 'shutdown-done') { break }
+            Start-Sleep -Seconds 2
+        }
+        Copy-Item $wd $art -Force -ErrorAction SilentlyContinue
+        $downs = @(Get-Content $shimLog | Where-Object { $_ -like "$gr|compose down*" }).Count
+        if ($downs -le $shimBefore) { throw "no compose down recorded by the keypress teardown ($downs)" }
+        if ($last -notmatch 'shutdown-done') { throw "watchdog did not exit with shutdown-done (last: $last)" }
+        Write-Host "[OK] keypress teardown: compose down recorded, watchdog: $last"
+    })
+}
 
 if ($failures.Count -gt 0) {
     Write-Host "[SUMMARY] failed phases: $($failures -join '; ')"

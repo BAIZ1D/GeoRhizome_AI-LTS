@@ -19,8 +19,9 @@ while ((Get-Date) -lt $stop) {
     Start-Sleep -Seconds 3
 }
 if (-not $done) { Write-Host "[WARN] bat still running after 180 s; forcing" ; if ($batPid) { taskkill /F /T /PID $batPid | Out-Null } }
-$out = Join-Path $logs 'bat.out'
-if ((Test-Path $out) -and (Select-String -Path $out -Pattern '\[SUCCESS\]' -Quiet)) { Write-Host "[OK] bat reported [SUCCESS] shutdown" }
+# Newest launcher log (bat.out, or bat-2.out after the 17-04 relaunch).
+$out = (Get-ChildItem $logs -Filter 'bat*.out' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+if ($out -and (Test-Path $out) -and (Select-String -Path $out -Pattern '\[SUCCESS\]' -Quiet)) { Write-Host "[OK] bat reported [SUCCESS] shutdown" }
 else { Write-Host "[WARN] bat shutdown [SUCCESS] marker not found in bat.out" }
 
 foreach ($p in @(3001, 8888, 3000)) {

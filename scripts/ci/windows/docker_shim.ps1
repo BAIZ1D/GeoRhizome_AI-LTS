@@ -29,8 +29,9 @@ public static class FakeDocker {
         string log = Environment.GetEnvironmentVariable("GR_FAKE_DOCKER_LOG");
         if (!String.IsNullOrEmpty(log)) { File.AppendAllText(log, line + "\r\n"); }
         string mode = Environment.GetEnvironmentVariable("GR_FAKE_DOCKER_MODE");
-        if (args.Length > 0 && String.Equals(args[0], "info", StringComparison.OrdinalIgnoreCase)
-            && String.Equals(mode, "down", StringComparison.OrdinalIgnoreCase)) { return 1; }
+        bool isInfo = args.Length > 0 ? String.Equals(args[0], "info", StringComparison.OrdinalIgnoreCase) : false;
+        bool isDown = String.Equals(mode, "down", StringComparison.OrdinalIgnoreCase);
+        if (isInfo) { if (isDown) { return 1; } }
         return 0;
     }
 }

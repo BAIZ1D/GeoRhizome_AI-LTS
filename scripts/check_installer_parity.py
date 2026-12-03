@@ -18,6 +18,8 @@ PS1 = os.path.join(INST, "install.ps1")
 LAUNCH_SH = os.path.join(INST, "start_georhizome.command")
 LAUNCH_BAT = os.path.join(INST, "start_georhizome.bat")
 HELPER = os.path.join(INST, "georhizome_setup.py")
+COMPOSE_TEMPLATE = os.path.join(INST, "georhizome-compose.yml")
+EMPLOYEE_COMPOSE = os.path.join(INST, "employee-docker-compose.yml")
 
 # Built by concatenation so this file does not itself match the stale-name scan.
 STALE = ["Qwen3.5" + "-0.8B", "Takenoko" + "12345678"]
@@ -68,6 +70,28 @@ def _compose_blocks() -> List[Tuple[str, str]]:
         body = m.group(2)
         out.append(("install.ps1", body if m.group(1) == "'" else body.replace("`$", "$")))
     return out
+
+
+def compose_single_source() -> bool:
+    """One shipped compose template: installers copy it, no inline compose text (17-01)."""
+    if not os.path.isfile(COMPOSE_TEMPLATE):
+        return False
+    sh, ps = _read(SH), _read(PS1)
+    copies = "georhizome-compose.yml" in sh and "georhizome-compose.yml" in ps
+    inline = "image: ghcr.io" in sh or "image: ghcr.io" in ps
+    with open(COMPOSE_TEMPLATE, "rb") as a, open(EMPLOYEE_COMPOSE, "rb") as b:
+        same = a.read() == b.read()
+    return copies and not inline and same
+
+
+def compose_restart_no() -> bool:
+    """D-01: the container runs only while the launcher runs."""
+    import yaml
+
+    if not os.path.isfile(COMPOSE_TEMPLATE):
+        return False
+    d = yaml.safe_load(_read(COMPOSE_TEMPLATE))
+    return d["services"]["georhizome-core"].get("restart") == "no"
 
 
 def _helper_defaults() -> dict:
@@ -186,6 +210,8 @@ def checks() -> List[Tuple[str, Callable[[], bool]]]:
             json.loads(_read(os.path.join(REPO, "config", "model_catalog.json"))))),
         ("OTA updaters download models before migrate", lambda: _ota_download_first(sh, ps)),
         ("OTA updaters migrate .env", lambda: all("georhizome_setup.py" in t and " migrate" in t for t in both.values())),
+        ("compose template single source", compose_single_source),
+        ("compose restart no (D-01)", compose_restart_no),
         ("nested georhizome-ai-source/services removed", lambda: not os.path.exists(os.path.join(REPO, "georhizome-ai-source", "services"))),
     ]
 

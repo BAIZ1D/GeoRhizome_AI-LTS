@@ -79,3 +79,112 @@ def test_stale_scan_ignores_claude_dir(tmp_path):
     assert cip.scan_stale_hits(str(tmp_path)) == []
     (tmp_path / "other.json").write_text(stale)
     assert len(cip.scan_stale_hits(str(tmp_path))) == 1
+
+
+# --- Phase 17-01: single compose template, restart "no" (D-01), CI seams, shortcut icon ---
+
+TEMPLATE = os.path.join(cip.INST, "georhizome-compose.yml")
+EMPLOYEE = os.path.join(cip.INST, "employee-docker-compose.yml")
+
+
+def _ps() -> str:
+    return open(cip.PS1, encoding="utf-8-sig").read()
+
+
+def _code(text: str, comment: str = "#") -> str:
+    return "\n".join(l for l in text.splitlines() if not l.strip().startswith(comment))
+
+
+def test_compose_template_restart_no_and_mounts():
+    import yaml
+
+    d = yaml.safe_load(open(TEMPLATE, encoding="utf-8"))
+    core = d["services"]["georhizome-core"]
+    assert core["restart"] == "no"
+    assert "./storage:/app/server/storage" in core["volumes"]
+    env = core["environment"]
+    assert "STORAGE_DIR=/app/server/storage" in env
+    urls = [e for e in env if re.match(r"^[A-Z_]*(_BASE_PATH|HARDWARE_SERVER_URL)=", e)]
+    assert urls
+    for e in urls:
+        assert "host.docker.internal" in e and "127.0.0.1" not in e and "localhost" not in e, e
+    assert 'restart: "no"' in open(TEMPLATE, encoding="utf-8").read()
+
+
+def test_no_unless_stopped_in_installers():
+    hits = []
+    for fn in os.listdir(cip.INST):
+        p = os.path.join(cip.INST, fn)
+        if os.path.isfile(p) and not fn.endswith((".ico", ".pyc")):
+            if "unless-stopped" in _code(open(p, encoding="utf-8-sig", errors="ignore").read()):
+                hits.append(fn)
+    assert not hits, hits
+
+
+def test_installers_copy_single_template():
+    ps, sh = _ps(), open(cip.SH, encoding="utf-8").read()
+    assert "image: ghcr.io" not in ps and "image: ghcr.io" not in sh
+    assert "georhizome-compose.yml" in ps and "georhizome-compose.yml" in sh
+    assert open(EMPLOYEE, "rb").read() == open(TEMPLATE, "rb").read()
+
+
+def _block(ps: str, start: str, end: str) -> str:
+    i = ps.index(start)
+    return ps[i:ps.index(end, i)]
+
+
+def _guard_lines(ps: str):
+    return [l for l in ps.splitlines() if re.match(r"\s*if\s*\(\s*-not\s+\$(CI|Unattended|SkipImagePull)\b", l) or "$env:GR_" in l and l.strip().startswith("if")]
+
+
+def test_docker_check_and_shortcuts_unconditional():
+    ps = _ps()
+    docker = _block(ps, "# 1. Check Docker", "# 2.")
+    shortcuts = _block(ps, "# 11. Desktop shortcuts", "# 12.")
+    for blk in (docker, shortcuts):
+        assert not re.search(r"if\s*\(\s*-not\s+\$CI\b", blk), blk
+        assert "GR_" not in blk
+    assert 'Get-Command "docker"' in docker
+
+
+def test_unattended_and_skip_pull_seams():
+    ps = _ps()
+    assert re.search(r"\$Unattended\s*=\s*\(\$env:GR_UNATTENDED -eq '1'\)\s*-or\s*\$CI", ps)
+    assert re.search(r"\$SkipImagePull\s*=\s*\(\$env:GR_SKIP_IMAGE_PULL -eq '1'\)\s*-or\s*\$CI", ps)
+    lines = ps.splitlines()
+    for i, l in enumerate(lines):
+        if "ReadKey" in l:
+            ctx = "\n".join(lines[max(0, i - 3):i])
+            assert re.search(r"if\s*\(\s*-not\s+\$Unattended\s*\)", ctx), (i, l)
+    pull = [i for i, l in enumerate(lines) if "docker compose pull" in l and "Invoke-Native" in l]
+    assert pull
+    for i in pull:
+        assert re.search(r"if\s*\(\s*-not\s+\$SkipImagePull\s*\)", "\n".join(lines[max(0, i - 2):i + 1]))
+
+
+def test_shortcut_icon_and_japanese_description():
+    shortcuts = _block(_ps(), "# 11. Desktop shortcuts", "# 12.")
+    assert shortcuts.count('IconLocation = "$INSTALL_DIR\\georhizome.ico,0"') == 2
+    descs = re.findall(r"\.Description\s*=\s*\"([^\"]+)\"", shortcuts)
+    assert len(descs) == 2
+    assert all(re.search(r"[぀-ヿ一-鿿]", d) for d in descs)
+    assert "georhizome.ico" in _ps().split("# 11. Desktop shortcuts")[0] or "georhizome.ico" in shortcuts
+    assert os.path.getsize(os.path.join(cip.INST, "georhizome.ico")) > 0
+
+
+ZIPBALL = "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main"
+
+
+def test_update_zip_url_seam_and_compose_refresh():
+    ps = _ps()
+    upd = ps[ps.index("$UpdatePs1 = @'"):]
+    upd = upd[:upd.index("\n'@")]
+    get_src = _block(ps, "function Get-Source", "\n}\n")
+    for blk in (upd, get_src):
+        assert "$env:GR_UPDATE_ZIP_URL" in blk
+        assert ZIPBALL in blk
+    refresh = upd.find("georhizome-compose.yml")
+    assert refresh >= 0
+    # compose template copied over %GR%\docker-compose.yml before the pull
+    assert re.search(r"georhizome-compose\.yml[^\n]*docker-compose\.yml", upd)
+    assert refresh < upd.index("docker compose pull")

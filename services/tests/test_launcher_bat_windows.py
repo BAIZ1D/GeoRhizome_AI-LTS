@@ -89,3 +89,37 @@ def test_parity_contract():
     txt = BAT.read_text(encoding="utf-8")
     assert txt.count("llm-args") >= 2
     assert "requires flash" in txt
+
+
+# --- Phase 17-01: narrow CI seams ---
+
+def _text() -> str:
+    return BAT.read_text(encoding="utf-8")
+
+
+def test_narrow_seams_present():
+    t = _text()
+    for flag in ("GR_OPEN_CMD", "GR_UNATTENDED", "GR_STOP_FLAG"):
+        assert flag in t, flag
+
+
+def test_gr_ci_implies_narrow_flags_at_top():
+    lines = [ln for _, ln in _code_lines()]
+    idx = next(i for i, ln in enumerate(lines) if re.match(r"\s*if defined GR_CI \(", ln, re.I))
+    head = " ".join(lines[idx:idx + 4])
+    for flag in ("GR_UNATTENDED=1", "GR_STOP_FLAG=1", "GR_SKIP_IMAGE_PULL=1"):
+        assert flag in head, head
+    first_service = next(i for i, ln in enumerate(lines) if "local_bge_server" in ln)
+    assert idx < first_service
+
+
+def test_pause_only_when_not_unattended():
+    for _, ln in _code_lines():
+        if re.search(r"\bpause\b", ln, re.I):
+            assert re.search(r"if not defined GR_UNATTENDED", ln, re.I), ln
+
+
+def test_browser_open_seam():
+    t = _text()
+    assert re.search(r'if defined GR_OPEN_CMD \(call "%GR_OPEN_CMD%" "http://localhost:3001"\) else \(start "" "http://localhost:3001"\)', t)
+    assert "start http://localhost:3001" not in t

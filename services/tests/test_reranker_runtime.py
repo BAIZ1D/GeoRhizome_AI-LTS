@@ -294,3 +294,12 @@ def test_build_cpu_applies_overrides(fake_ce):
     assert info["batch_size"] == 4 and info["candidate_count"] == 15
     _, info = rr.build_reranker(_cfg(), tier, factory=fake_ce, accel=(True, False), env={}, active={})
     assert info["batch_size"] == 8 and info["candidate_count"] == 30
+
+
+def test_timeout_fallback_matches_app_config():
+    # user decision 2026-12-03: warm reranker timeout 50000 ms (supersedes D-17's unchanged clause)
+    import json
+    with open(os.path.join(REPO_CONFIG, "app_config.json"), encoding="utf-8") as f:
+        r = json.load(f)["reranker"]
+    assert r["timeout_ms"] == 50000 == rr.FALLBACK_TIMEOUT_MS
+    assert r["cold_timeout_ms"] >= r["timeout_ms"]

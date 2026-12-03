@@ -86,9 +86,10 @@ def _ja_messages():
 
 def test_docker_shim_records_and_filters_path():
     t = _t("docker_shim.ps1")
-    assert "docker.cmd" in t
-    assert "%CD%^|%*" in t and "GR_FAKE_DOCKER_LOG" in t
-    assert "GR_FAKE_DOCKER_MODE" in t and re.search(r'"info"', t) and "exit /b 1" in t
+    # .exe, not .cmd: the bat calls docker without `call` (a .cmd would end the launcher).
+    assert "docker.exe" in t and "OutputAssembly" in t and "ConsoleApplication" in t
+    assert "CurrentDirectory" in t and "GR_FAKE_DOCKER_LOG" in t
+    assert "GR_FAKE_DOCKER_MODE" in t and re.search(r'"info"', t) and "return 1" in t
     assert re.search(r"Get-Command docker -All", t)
     assert re.search(r"\(Get-Command docker[^)]*\)\.Source", t)
 

@@ -1,6 +1,6 @@
 ﻿# CI-only: runs the REAL install.ps1 user path (no GR_CI) with a fake docker on PATH.
 #   absent  -> no docker at all: exit 1 + "not installed" message (step 1, seconds)
-#   down    -> docker.cmd whose `info` exits 1: exit 1 + "not running" message
+#   down    -> docker.exe shim whose `info` exits 1: exit 1 + "not running" message
 #   running -> full install; shim log must show `compose pull` run in %USERPROFILE%\.georhizome
 # GR_UNATTENDED=1 + stdin from an empty file: ReadKey/pause would hang otherwise (spike #3).
 param(

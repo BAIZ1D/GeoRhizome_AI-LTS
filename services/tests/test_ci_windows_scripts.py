@@ -151,3 +151,89 @@ def test_workflow_wires_userpath_steps():
     assert "GR_CI" not in full_env and full_env.get("GR_UNATTENDED") == "1" and "GR_LOCAL_SOURCE" in full_env
     assert "GR_SKIP_IMAGE_PULL" not in full_env
     assert any("lifecycle-artifacts" in str(s.get("with", {}).get("path", "")) for s in steps)
+
+
+# --- Phase 17-04: X-close teardown, native restart, persistence (inside run_stack) ---
+
+def _code_text(name: str) -> str:
+    return "\n".join(l for l in _t(name).splitlines() if not l.strip().startswith("#"))
+
+
+def _order(text: str, pats):
+    pos = []
+    start = 0
+    for p in pats:
+        m = re.compile(p).search(text, start)
+        assert m, (p, pats)
+        pos.append(m.start())
+        start = m.end()
+    return pos
+
+
+def test_xclose_hard_kills_launcher_without_tree():
+    t = _code_text("xclose_and_restart.ps1")
+    kills = [l for l in t.splitlines() if "taskkill" in l]
+    assert kills and all("/F" in l and "/PID" in l and "/T" not in l for l in kills), kills
+
+
+def test_xclose_asserts_teardown_within_60s():
+    t = _code_text("xclose_and_restart.ps1")
+    assert re.search(r"AddSeconds\(60\)", t)
+    assert "assert_ports_free.ps1" in t and "WATCHDOG_PORTS" in t
+    assert "compose down" in t and ".georhizome" in t
+    assert "watchdog.log" in t and "teardown complete" in t
+
+
+def test_xclose_relaunch_via_lnk_then_verify():
+    t = _code_text("xclose_and_restart.ps1")
+    _order(t, [r"taskkill", r"assert_ports_free\.ps1", r"restart_node\.ps1", r"launch_shortcut\.ps1",
+               r"persistence_check\.mjs[^\n]*verify"])
+    sc = _code_text("launch_shortcut.ps1")
+    assert "WScript.Shell" in sc and "GeoRhizome AI.lnk" in sc
+    assert "TargetPath" in sc and "WorkingDirectory" in sc
+
+
+def test_xclose_conhost_variant_is_optional_and_informational():
+    t = _t("xclose_and_restart.ps1")
+    assert re.search(r"\[switch\]\$ConhostVariant", t)
+    assert "conhost" in t and "informational" in t.lower()
+
+
+def test_restart_node_uses_platform_compat_and_new_pid():
+    t = _code_text("restart_node.ps1")
+    assert "_listener_pids" in t and "kill_port_listeners" in t
+    assert "3001" in t and "8888" in t
+    assert "assert_ports_free.ps1" in t
+    assert re.search(r"start_services\.ps1[^\n]*-NodeOnly", t)
+    assert re.search(r"-eq \$old", t) and "throw" in t
+
+
+def test_start_services_no_longer_starts_bat():
+    t = _code_text("start_services.ps1")
+    assert "start_georhizome.bat" not in t
+    assert "GR_CI" not in t
+    assert "function Start-NodeServices" in t and "NodeOnly" in t
+
+
+def test_launch_shortcut_seams():
+    t = _code_text("launch_shortcut.ps1")
+    for s in ("GR_UNATTENDED", "GR_STOP_FLAG", "GR_OPEN_CMD", "GR_OPEN_LOG", "open_recorder.cmd", "docker_shim.ps1", "bat.pid"):
+        assert s in t, s
+    assert "Remove-Item Env:GR_CI" in t
+
+
+def test_run_stack_order():
+    # 17-04 checker warning #1: assert the order where the calls actually are. taskkill / restart_node /
+    # relaunch live in xclose_and_restart.ps1 (tested above); run_stack calls that script as one phase.
+    t = _code_text("run_stack.ps1")
+    _order(t, [r"launch_shortcut\.ps1", r"e2e_japanese\.mjs", r"persistence_check\.mjs[^\n]*seed",
+               r"xclose_and_restart\.ps1", r"stop_and_assert\.ps1", r"shutdown-done"])
+    assert "start_georhizome.bat" not in t
+    assert re.search(r"open\.log", t) and "[OPEN]" in t
+
+
+def test_e2e_gates_unchanged():
+    t = _t("run_stack.ps1")
+    assert "--warm-requests 8 --deadline-s 120 --out e2e.json" in t
+    assert "--duration 1200 --wait-unload-max 1500" in t
+    assert "Assert native OCR path" in t

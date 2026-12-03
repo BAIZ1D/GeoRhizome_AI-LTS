@@ -109,4 +109,14 @@ describe("llmReasoning", () => {
     expect(/in English/.test(en)).toBe(true);
     expect(/[\u3040-\u30ff]/.test(en)).toBe(false);
   });
+  test("groundingReminder demands full sentences and same-language citation", () => {
+    const ja = groundingReminder("冒頭の一文は？");
+    expect(ja).toMatch(/文で説明/);
+    expect(ja).toMatch(/引用だけ/);
+    expect(ja).toMatch(/ページ/);
+    expect(ja).not.toMatch(/例[:：]/);
+    const en = groundingReminder("Who is the narrator?");
+    expect(en).toMatch(/full sentences/);
+    expect(en).toMatch(/not just the quote/);
+  });
 });

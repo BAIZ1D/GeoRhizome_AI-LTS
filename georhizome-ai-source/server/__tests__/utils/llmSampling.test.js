@@ -47,6 +47,19 @@ describe("loadLlmSampling", () => {
     ).not.toHaveProperty("presence_penalty");
     expect(loadLlmSampling(tmpCfg({}))).not.toHaveProperty("presence_penalty");
   });
+  test("repeat_penalty / frequency_penalty only when numeric", () => {
+    const o = loadLlmSampling(
+      tmpCfg({ repeat_penalty: 1.1, frequency_penalty: 0.2 })
+    );
+    expect(o.repeat_penalty).toBe(1.1);
+    expect(o.frequency_penalty).toBe(0.2);
+    expect(loadLlmSampling(tmpCfg({}))).not.toHaveProperty("repeat_penalty");
+    expect(
+      loadLlmSampling(
+        tmpCfg({ repeat_penalty: 1.1, send_llamacpp_fields: false })
+      )
+    ).not.toHaveProperty("repeat_penalty");
+  });
   test("seed only when a non-negative integer", () => {
     expect(loadLlmSampling(tmpCfg({ seed: 7 })).seed).toBe(7);
     expect(loadLlmSampling(tmpCfg({ seed: 1.5 }))).not.toHaveProperty("seed");

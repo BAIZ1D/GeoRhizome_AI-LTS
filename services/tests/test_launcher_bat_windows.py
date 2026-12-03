@@ -124,3 +124,26 @@ def test_browser_open_seam():
     t = _text()
     assert re.search(r'if defined GR_OPEN_CMD \(call "%GR_OPEN_CMD%" "http://localhost:3001"\) else \(start "" "http://localhost:3001"\)', t)
     assert "start http://localhost:3001" not in t
+
+
+# --- Phase 17-02: X-close watchdog wiring ---
+
+def test_watchdog_spawned_after_cd_before_services():
+    lines = [ln for _, ln in _code_lines()]
+    cd = next(i for i, ln in enumerate(lines) if ln.strip().lower() == 'cd /d "%gr%"')
+    spawn = next(i for i, ln in enumerate(lines) if "spawn-watchdog" in ln)
+    first_service = next(i for i, ln in enumerate(lines) if "local_bge_server" in ln)
+    stale = next(i for i, ln in enumerate(lines) if re.search(r'del /q "%GR%\\shutdown\.done"', ln))
+    assert cd < stale < spawn < first_service
+    assert re.search(r'start "" /b "%PY%" "%HELPER%" spawn-watchdog --gr "%GR%"', lines[spawn])
+    assert spawn == cd + 1 or all("start" not in ln.lower() for ln in lines[cd + 1:spawn])
+
+
+def test_teardown_writes_shutdown_done_last():
+    lines = [ln for _, ln in _code_lines()]
+    sd = next(i for i, ln in enumerate(lines) if ln.strip().lower() == ":shutdown")
+    down = next(i for i in range(sd, len(lines)) if "docker compose down" in lines[i])
+    kill = next(i for i in range(sd, len(lines)) if "call :kill_port %%P" in lines[i])
+    done = next(i for i in range(sd, len(lines)) if re.search(r'>\s*"%GR%\\shutdown\.done"', lines[i]))
+    exit_ = next(i for i in range(sd, len(lines)) if lines[i].strip().lower().startswith("exit /b"))
+    assert sd < down < kill < done < exit_

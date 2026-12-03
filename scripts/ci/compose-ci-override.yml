@@ -6,5 +6,7 @@ services:
   georhizome-core:
     image: ${GR_CORE_IMAGE:-georhizome-core:ci}
     network_mode: host
+    # host networking cannot publish ports; drop the template's ports list (compose >= 2.24).
+    ports: !reset []
     extra_hosts:
       - "host.docker.internal:127.0.0.1"

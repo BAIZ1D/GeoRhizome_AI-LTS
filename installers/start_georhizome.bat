@@ -21,6 +21,9 @@ if defined GR_CI (
 )
 cd /d "%GR%"
 if defined GR_STOP_FLAG del /q "%GR%\stop.flag" >nul 2>&1
+rem X-close watchdog (Windows only): a detached helper tears everything down if this window dies.
+del /q "%GR%\shutdown.done" >nul 2>&1
+start "" /b "%PY%" "%HELPER%" spawn-watchdog --gr "%GR%"
 
 set "PATH=%SRC%\.venv\Lib\site-packages\torch\lib;%PATH%"
 set PYTHONIOENCODING=utf-8
@@ -128,6 +131,8 @@ del /q "%GR%\stop.flag" >nul 2>&1
 echo [INFO] GeoRhizome AI をシャットダウンしています...
 if not defined GR_CI docker compose down >> "%LOGS%\docker.log" 2>&1
 for %%P in (8000 8001 8002 8003 8004) do call :kill_port %%P
+rem Tell the watchdog the normal teardown ran (it exits without a second teardown).
+echo.>"%GR%\shutdown.done"
 echo [SUCCESS] システムのシャットダウンが完了しました。
 ping -n 4 127.0.0.1 >nul
 exit /b 0

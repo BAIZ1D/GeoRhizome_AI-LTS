@@ -1,0 +1,44 @@
+name: windows-wsl2-spike
+
+# Phase 17-07 (D-03): informational spike. Can WSL2 + docker.io run the Linux georhizome-core
+# container on a hosted Windows runner? continue-on-error: it never gates anything.
+# No third-party WSL action (supply chain): plain `wsl --install`. No secrets.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/windows-e2e
+
+permissions:
+  contents: read
+
+jobs:
+  wsl2-spike:
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: WSL2 spike stages
+        shell: powershell
+        run: scripts\ci\windows\wsl2_spike.ps1
+
+      - name: Summary
+        if: always()
+        shell: powershell
+        run: |
+          $j = Get-Content wsl2-spike.json -Raw -ErrorAction SilentlyContinue
+          @('## WSL2 spike (informational)', '', '```json', $j, '```') | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload spike result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-wsl2-spike
+          if-no-files-found: warn
+          path: wsl2-spike.json

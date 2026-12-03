@@ -61,10 +61,11 @@ def test_docker_only_when_not_ci():
 
 
 def test_pause_only_in_non_ci_branch():
+    # GR_CI implies GR_UNATTENDED (17-01), so a GR_UNATTENDED guard also keeps CI from pausing.
     bad = [
         (i, ln)
         for i, ln, g in _guarded_flags()
-        if re.search(r"\bpause\b", ln, re.I) and not g
+        if re.search(r"\bpause\b", ln, re.I) and not (g or re.search(r"if not defined GR_UNATTENDED", ln, re.I))
     ]
     assert not bad, bad
 

@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   georhizome-core:
     image: ghcr.io/baiz1d/georhizome_ai-lts:latest
@@ -10,6 +8,12 @@ services:
       - "8888:8888"
     volumes:
       - ./storage:/app/server/storage
+      - ./storage/hotdir:/app/collector/hotdir
+      - ./storage/outputs:/app/collector/outputs
+      - ./source/config:/config
+      - ./source/georhizome-ai-source/server/.env:/app/server/.env
     environment:
       - NODE_ENV=production
-    restart: unless-stopped
+      - STORAGE_DIR=/app/server/storage
+      - HARDWARE_SERVER_URL=http://host.docker.internal:8002
+    restart: "no"

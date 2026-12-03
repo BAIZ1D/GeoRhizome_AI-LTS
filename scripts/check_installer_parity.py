@@ -176,7 +176,9 @@ def checks() -> List[Tuple[str, Callable[[], bool]]]:
         import yaml
 
         blocks = _compose_blocks()
-        if len(blocks) != 2:
+        if os.path.isfile(COMPOSE_TEMPLATE):
+            blocks.append(("georhizome-compose.yml", _read(COMPOSE_TEMPLATE)))
+        if not blocks:
             return False
         for _, b in blocks:
             d = yaml.safe_load(b)

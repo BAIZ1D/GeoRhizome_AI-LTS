@@ -52,27 +52,8 @@ rm -rf "$SOURCE_DIR/models"
 ln -s "$MODELS_DIR" "$SOURCE_DIR/models"
 
 # 6. Compose file (model preferences live in server/.env, which the Model Hub updates)
-cat << 'EOF_COMPOSE' > "$INSTALL_DIR/docker-compose.yml"
-services:
-  georhizome-core:
-    image: ghcr.io/baiz1d/georhizome_ai-lts:latest
-    container_name: georhizome-core
-    ports:
-      - "3000:3000"
-      - "3001:3001"
-      - "8888:8888"
-    volumes:
-      - ./storage:/app/server/storage
-      - ./storage/hotdir:/app/collector/hotdir
-      - ./storage/outputs:/app/collector/outputs
-      - ./source/config:/config
-      - ./source/georhizome-ai-source/server/.env:/app/server/.env
-    environment:
-      - NODE_ENV=production
-      - STORAGE_DIR=/app/server/storage
-      - HARDWARE_SERVER_URL=http://host.docker.internal:8002
-    restart: unless-stopped
-EOF_COMPOSE
+# Single shipped template (restart "no": the container runs only while the launcher runs, D-01).
+cp "$SOURCE_DIR/installers/georhizome-compose.yml" "$INSTALL_DIR/docker-compose.yml"
 
 # 7. Python runtime (torch==2.5.1 ships wheels for Python 3.10-3.12 only)
 echo "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / Metal API)..."
@@ -131,10 +112,12 @@ GR="$HOME/.georhizome"
 echo "------------------------------------------------------------"
 echo "[INFO] GeoRhizome AI のアップデートを確認しています..."
 cd "$GR"
-docker compose pull
 echo "[INFO] ネイティブAIエンジンのアップデートを確認しています..."
 curl -fsSL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main \
     | tar -xz -C "$GR/source" --strip-components=1
+# Refresh the compose file from the shipped template (restart "no", D-01) before pulling.
+cp "$GR/source/installers/georhizome-compose.yml" "$GR/docker-compose.yml"
+docker compose pull
 cp "$GR/source/installers/start_georhizome.command" "$GR/start_georhizome.command"
 chmod +x "$GR/start_georhizome.command"
 "$GR/source/.venv/bin/python3" "$GR/source/installers/georhizome_setup.py" download --models-dir "$GR/storage/models" || { echo "[ERROR] model download failed"; exit 1; }

@@ -35,12 +35,15 @@ try {
 # installers\georhizome_setup.py; nothing model-specific is hardcoded here.
 $ErrorActionPreference = "Stop"
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-# CI mode (GR_CI=1): unattended, no Docker check, no shortcuts, no compose pull, no key prompts.
+# CI mode (GR_CI=1) implies every narrow seam below; the Docker check and shortcuts always run.
 $CI = [bool]$env:GR_CI
+# GR_UNATTENDED=1: no key prompts. GR_SKIP_IMAGE_PULL=1: skip only `docker compose pull`. Unset for users.
+$Unattended = ($env:GR_UNATTENDED -eq '1') -or $CI
+$SkipImagePull = ($env:GR_SKIP_IMAGE_PULL -eq '1') -or $CI
 
 function Fail([string]$Message) {
     Write-Host "[ERROR] $Message" -ForegroundColor Red
-    if (-not $CI) {
+    if (-not $Unattended) {
         Write-Host "Press any key to exit..." -ForegroundColor Cyan
         $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
     }
@@ -57,7 +60,13 @@ function Get-Source([string]$Destination) {
     $Zip = "$INSTALL_DIR\repo.zip"
     $Tmp = "$INSTALL_DIR\temp_extract"
     try {
-        Invoke-RestMethod -Uri "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" -OutFile $Zip
+        # GR_UPDATE_ZIP_URL: CI-only seam (URL or local path); unset for users = public main zipball.
+        $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
+        if ($ZipUrl -match '^https?://') {
+            Invoke-RestMethod -Uri $ZipUrl -OutFile $Zip
+        } else {
+            Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force
+        }
         if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
         Expand-Archive -Path $Zip -DestinationPath $Tmp -Force
         $Extracted = Get-ChildItem $Tmp | Select-Object -First 1
@@ -82,13 +91,11 @@ Write-Host "============================================================" -Foreg
 
 # 1. Check Docker
 Write-Host "[INFO] 実行環境を確認しています..." -ForegroundColor Gray
-if (-not $CI) {
-    if (-Not (Get-Command "docker" -ErrorAction SilentlyContinue)) {
-        Fail "Docker Desktop がインストールされていません。https://www.docker.com/products/docker-desktop/"
-    }
-    Invoke-Native "Docker Desktop が起動していません" { docker info --format "{{.ServerVersion}}" }
-    Write-Host "[SUCCESS] Docker Desktop の稼働を確認しました。" -ForegroundColor Green
+if (-Not (Get-Command "docker" -ErrorAction SilentlyContinue)) {
+    Fail "Docker Desktop がインストールされていません。https://www.docker.com/products/docker-desktop/"
 }
+Invoke-Native "Docker Desktop が起動していません" { docker info --format "{{.ServerVersion}}" }
+Write-Host "[SUCCESS] Docker Desktop の稼働を確認しました。" -ForegroundColor Green
 
 # 2. Hardware Detection
 Write-Host ""
@@ -124,28 +131,8 @@ if (Test-Path "$SourceDir\models") { Remove-Item "$SourceDir\models" -Recurse -F
 New-Item -ItemType Junction -Path "$SourceDir\models" -Target $ModelsDir | Out-Null
 
 # 6. Compose file (model preferences live in server\.env, which the Model Hub updates)
-$ComposeContent = @'
-services:
-  georhizome-core:
-    image: ghcr.io/baiz1d/georhizome_ai-lts:latest
-    container_name: georhizome-core
-    ports:
-      - "3000:3000"
-      - "3001:3001"
-      - "8888:8888"
-    volumes:
-      - ./storage:/app/server/storage
-      - ./storage/hotdir:/app/collector/hotdir
-      - ./storage/outputs:/app/collector/outputs
-      - ./source/config:/config
-      - ./source/georhizome-ai-source/server/.env:/app/server/.env
-    environment:
-      - NODE_ENV=production
-      - STORAGE_DIR=/app/server/storage
-      - HARDWARE_SERVER_URL=http://host.docker.internal:8002
-    restart: unless-stopped
-'@
-[System.IO.File]::WriteAllText("$INSTALL_DIR\docker-compose.yml", $ComposeContent, $Utf8NoBom)
+# Single shipped template (restart "no": the container runs only while the launcher runs, D-01).
+Copy-Item -Path "$SourceDir\installers\georhizome-compose.yml" -Destination "$INSTALL_DIR\docker-compose.yml" -Force
 
 # 7. Python runtime (torch==2.5.1 ships wheels for Python <=3.12; PyMuPDF/pymupdf4llm 2.2 need >=3.11)
 Write-Host "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / CPU)..." -ForegroundColor Cyan
@@ -289,15 +276,19 @@ function Check([string]$Step) { if ($LASTEXITCODE -ne 0) { throw "$Step failed (
 try {
     Write-Host "[INFO] GeoRhizome AI のアップデートを確認しています..."
     Set-Location $GR
-    docker compose pull; Check "docker compose pull"
     Write-Host "[INFO] ネイティブAIエンジンのアップデートを確認しています..."
     $Zip = "$GR\repo.zip"; $Tmp = "$GR\temp_extract"
-    Invoke-RestMethod -Uri "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" -OutFile $Zip
+    # GR_UPDATE_ZIP_URL: CI-only seam (URL or local path); unset for users = public main zipball.
+    $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
+    if ($ZipUrl -match '^https?://') { Invoke-RestMethod -Uri $ZipUrl -OutFile $Zip } else { Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force }
     if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
     Expand-Archive -Path $Zip -DestinationPath $Tmp -Force
     $Extracted = Get-ChildItem $Tmp | Select-Object -First 1
     Copy-Item -Path "$($Extracted.FullName)\*" -Destination "$GR\source" -Recurse -Force
     Remove-Item $Zip -Force; Remove-Item $Tmp -Recurse -Force
+    # Refresh the compose file from the shipped template (restart "no", D-01) before pulling.
+    Copy-Item -Path "$GR\source\installers\georhizome-compose.yml" -Destination "$GR\docker-compose.yml" -Force
+    docker compose pull; Check "docker compose pull"
     $Bat = [System.IO.File]::ReadAllText("$GR\source\installers\start_georhizome.bat") -replace "`r?`n", "`r`n"
     [System.IO.File]::WriteAllText("$GR\start_georhizome.bat", $Bat, $Utf8NoBom)
     & "$GR\source\.venv\Scripts\python.exe" "$GR\source\installers\georhizome_setup.py" download --models-dir "$GR\storage\models"; Check "download"
@@ -312,24 +303,28 @@ $UpdateBat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPo
 [System.IO.File]::WriteAllText("$INSTALL_DIR\update_georhizome.bat", $UpdateBat, $Utf8NoBom)
 
 # 11. Desktop shortcuts
-if (-not $CI) {
 Write-Host "[STEP] デスクトップにショートカットを作成しています..." -ForegroundColor Gray
+Copy-Item -Path "$SourceDir\installers\georhizome.ico" -Destination "$INSTALL_DIR\georhizome.ico" -Force
 $WshShell = New-Object -comObject WScript.Shell
 $DesktopPath = [System.Environment]::GetFolderPath('Desktop')
+if (-not $DesktopPath) { Fail "デスクトップフォルダが見つかりません。" }
 $Shortcut = $WshShell.CreateShortcut("$DesktopPath\GeoRhizome AI.lnk")
 $Shortcut.TargetPath = "$INSTALL_DIR\start_georhizome.bat"
 $Shortcut.WorkingDirectory = "$INSTALL_DIR"
+$Shortcut.IconLocation = "$INSTALL_DIR\georhizome.ico,0"
+$Shortcut.Description = "GeoRhizome AI を起動します"
 $Shortcut.Save()
 $UpdateShortcut = $WshShell.CreateShortcut("$DesktopPath\Update GeoRhizome AI.lnk")
 $UpdateShortcut.TargetPath = "$INSTALL_DIR\update_georhizome.bat"
 $UpdateShortcut.WorkingDirectory = "$INSTALL_DIR"
+$UpdateShortcut.IconLocation = "$INSTALL_DIR\georhizome.ico,0"
+$UpdateShortcut.Description = "GeoRhizome AI を更新します"
 $UpdateShortcut.Save()
-}
 
 # 12. Container image
 Write-Host "[STEP] クラスタの初期化とコンテナのダウンロードを開始します..." -ForegroundColor Gray
 Set-Location $INSTALL_DIR
-if (-not $CI) {
+if (-not $SkipImagePull) {
     Invoke-Native "docker compose pull に失敗しました" { docker compose pull }
 }
 
@@ -337,7 +332,7 @@ Write-Host "------------------------------------------------------------" -Foreg
 Write-Host "[SUCCESS] GeoRhizome AI のインストールが正常に完了しました。" -ForegroundColor Green
 Write-Host "[INFO] デスクトップの「GeoRhizome AI」アイコンから起動できます！" -ForegroundColor Yellow
 Write-Host "============================================================" -ForegroundColor Cyan
-if (-not $CI) {
+if (-not $Unattended) {
     Write-Host "Press any key to exit..." -ForegroundColor Cyan
     $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')
 }

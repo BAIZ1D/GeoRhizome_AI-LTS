@@ -1,0 +1,19 @@
+services:
+  georhizome-core:
+    image: ghcr.io/baiz1d/georhizome_ai-lts:latest
+    container_name: georhizome-core
+    ports:
+      - "3000:3000"
+      - "3001:3001"
+      - "8888:8888"
+    volumes:
+      - ./storage:/app/server/storage
+      - ./storage/hotdir:/app/collector/hotdir
+      - ./storage/outputs:/app/collector/outputs
+      - ./source/config:/config
+      - ./source/georhizome-ai-source/server/.env:/app/server/.env
+    environment:
+      - NODE_ENV=production
+      - STORAGE_DIR=/app/server/storage
+      - HARDWARE_SERVER_URL=http://host.docker.internal:8002
+    restart: "no"

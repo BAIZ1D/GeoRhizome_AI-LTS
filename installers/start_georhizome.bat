@@ -12,8 +12,15 @@ if not exist "%LOGS%" mkdir "%LOGS%"
 echo ============================================================
 echo   GeoRhizome AI Enterprise Edition - 起動ツール
 echo ============================================================
+rem CI seams (unset for users): GR_UNATTENDED = no pause, GR_STOP_FLAG = stop.flag teardown,
+rem GR_OPEN_CMD = browser-open recorder. GR_CI implies the narrow flags (no Linux engine on the runner).
+if defined GR_CI (
+    set "GR_UNATTENDED=1"
+    set "GR_STOP_FLAG=1"
+    set "GR_SKIP_IMAGE_PULL=1"
+)
 cd /d "%GR%"
-if defined GR_CI del /q "%GR%\stop.flag" >nul 2>&1
+if defined GR_STOP_FLAG del /q "%GR%\stop.flag" >nul 2>&1
 
 set "PATH=%SRC%\.venv\Lib\site-packages\torch\lib;%PATH%"
 set PYTHONIOENCODING=utf-8
@@ -103,12 +110,14 @@ goto retry_pip
 :pip_done
 
 echo [SUCCESS] システムが起動しました！ブラウザを開きます...
-if not defined GR_CI start http://localhost:3001
+if defined GR_CI if not defined GR_OPEN_CMD goto browser_done
+if defined GR_OPEN_CMD (call "%GR_OPEN_CMD%" "http://localhost:3001") else (start "" "http://localhost:3001")
+:browser_done
 echo ------------------------------------------------------------
 echo [NOTICE] ⚠️ 注意: 終了する場合はこの画面で「Enter」キーを押してください。
-if not defined GR_CI pause >nul
-if not defined GR_CI goto shutdown
-rem GR_CI: shutdown is triggered by a stop-flag file so a harness can drive the real teardown
+if not defined GR_UNATTENDED pause >nul
+if not defined GR_STOP_FLAG goto shutdown
+rem GR_STOP_FLAG: shutdown is triggered by a stop-flag file so a harness can drive the real teardown
 :wait_stop
 if exist "%GR%\stop.flag" goto stop_flag_seen
 ping -n 3 127.0.0.1 >nul

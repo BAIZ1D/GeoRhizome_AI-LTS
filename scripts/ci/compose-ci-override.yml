@@ -1,0 +1,10 @@
+# CI-only override for scripts/ci/run_compose_lifecycle.sh (ubuntu runner). Never shipped.
+# D-15 exception (same as run_core_container.sh): host network + host.docker.internal -> runner
+# loopback, so the UNCHANGED shipped host.docker.internal URLs reach the native services that
+# listen on 127.0.0.1. Proves URLs/config only, not Docker Desktop routing (Pitfall 7).
+services:
+  georhizome-core:
+    image: ${GR_CORE_IMAGE:-georhizome-core:ci}
+    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"

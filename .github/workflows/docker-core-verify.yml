@@ -55,7 +55,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run container against host services + E2E
+      # GR_COMPOSE_LIFECYCLE=1 (17-05): after the container E2E, the same script runs the shipped
+      # compose template through up -> E2E -> seed -> down -> up -> persistence verify.
+      - name: Run container against host services + E2E (+ compose lifecycle)
+        env:
+          GR_COMPOSE_LIFECYCLE: "1"
         run: bash scripts/ci/run_core_container.sh
 
       - name: Upload logs and E2E JSON
@@ -69,3 +73,11 @@ jobs:
             core-container.log
             ocr-docs/*.json
             ~/.georhizome/logs/*.log
+
+      - name: Upload compose lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-lifecycle
+          if-no-files-found: warn
+          path: compose-lifecycle/**

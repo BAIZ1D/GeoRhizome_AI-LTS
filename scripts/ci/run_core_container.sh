@@ -31,9 +31,12 @@ kill_port() {
 
 cleanup() {
   rc=$?
-  docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true
-  mkdir -p "$OUT_DIR/ocr-docs"
-  docker cp georhizome-core:/app/server/storage/documents/custom-documents/. "$OUT_DIR/ocr-docs/" > /dev/null 2>&1 || true
+  # Step 8 (compose lifecycle, 17-05) saves these before replacing the container.
+  if [ -z "${CORE_LOGS_SAVED:-}" ]; then
+    docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true
+    mkdir -p "$OUT_DIR/ocr-docs"
+    docker cp georhizome-core:/app/server/storage/documents/custom-documents/. "$OUT_DIR/ocr-docs/" > /dev/null 2>&1 || true
+  fi
   docker rm -f georhizome-core > /dev/null 2>&1 || true
   for p in $PORTS; do kill_port "$p"; done
   exit "$rc"
@@ -136,3 +139,14 @@ docker exec georhizome-core pip3 install --break-system-packages \
 # 7. E2E.
 node "$REPO/scripts/ci/e2e_japanese.mjs" --base http://127.0.0.1:3001 --warm-requests 3 \
   --out "$OUT_DIR/core-e2e.json"
+
+# 8. Phase 17-05: real `docker compose` lifecycle with the shipped template while host services run.
+if [ "${GR_COMPOSE_LIFECYCLE:-}" = "1" ]; then
+  docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true
+  mkdir -p "$OUT_DIR/ocr-docs"
+  docker cp georhizome-core:/app/server/storage/documents/custom-documents/. "$OUT_DIR/ocr-docs/" > /dev/null 2>&1 || true
+  CORE_LOGS_SAVED=1
+  docker rm -f georhizome-core > /dev/null
+  GR_COMPOSE_ART="$OUT_DIR/compose-lifecycle" GR_CORE_IMAGE="$IMAGE" GR_VENV_PY="$VPY" GR_SOURCE_DIR="$SRC" \
+    bash "$REPO/scripts/ci/run_compose_lifecycle.sh"
+fi

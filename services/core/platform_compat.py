@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 import platform
 
 IS_WINDOWS = os.name == "nt"
@@ -107,6 +107,91 @@ def pid_alive(pid: Optional[int]) -> bool:
         return True
     except (OSError, ProcessLookupError):
         return False
+
+
+def process_create_time(pid: Optional[int]) -> Optional[int]:
+    """Creation time of ``pid`` as an opaque int, or None (dead/invalid/unsupported). Never raises.
+
+    Used to detect PID reuse. Windows: ``OpenProcess`` + ``GetProcessTimes`` (FILETIME, 100 ns ticks).
+    Linux: ``/proc/<pid>/stat`` starttime (clock ticks). Other POSIX: None.
+    """
+    try:
+        if not pid or int(pid) <= 0:
+            return None
+        pid = int(pid)
+        if IS_WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                ft = [wintypes.FILETIME() for _ in range(4)]
+                if not kernel32.GetProcessTimes(handle, *[ctypes.byref(f) for f in ft]):
+                    return None
+                value = (ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime
+                return value or None
+            finally:
+                kernel32.CloseHandle(handle)
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="ignore") as f:
+                stat = f.read()
+            return int(stat.rsplit(")", 1)[1].split()[19])
+    except Exception:
+        return None
+    return None
+
+
+def process_parent(pid: Optional[int]) -> Optional[Tuple[int, str]]:
+    """``(parent_pid, image_name_of_pid)`` for ``pid`` on Windows (Toolhelp32 snapshot), else None.
+
+    Never raises. Lets a child skip the venv ``python.exe`` redirector to find the real launcher.
+    """
+    try:
+        if not pid or int(pid) <= 0 or not IS_WINDOWS:
+            return None
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32")  # private instance: argtypes do not leak to windll users
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        for fn in (kernel32.Process32FirstW, kernel32.Process32NextW):
+            fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+            fn.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        snap = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return None
+        try:
+            entries = {}
+            e = PROCESSENTRY32W()
+            e.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(e))
+            while ok:
+                entries[int(e.th32ProcessID)] = (int(e.th32ParentProcessID), str(e.szExeFile))
+                ok = kernel32.Process32NextW(snap, ctypes.byref(e))
+        finally:
+            kernel32.CloseHandle(snap)
+        return entries.get(int(pid))
+    except Exception:
+        return None
 
 
 def kill_process_tree(pid: Optional[int]) -> None:

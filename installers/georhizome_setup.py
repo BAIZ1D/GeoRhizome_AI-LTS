@@ -6,6 +6,9 @@
   georhizome_setup.py write-env  --env PATH          create server/.env if missing (UTF-8, no BOM)
   georhizome_setup.py llm-args [--degrade]           print llama_cpp.server flags for this machine's RAM tier
   georhizome_setup.py migrate    --env PATH          OTA: replace legacy default LLM only if still set
+  georhizome_setup.py spawn-watchdog --gr DIR        Windows: detach a watchdog bound to the launcher cmd.exe
+  georhizome_setup.py watch-launcher --pid N --created T --gr DIR
+                                                     Windows: tear down when the launcher dies (X-close)
 
 Defaults come from config/app_config.json (`llm`, `embedding`, `reranker`) and
 config/model_catalog.json; literal fallbacks live in services/core/model_defaults.py.
@@ -16,8 +19,10 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.abspath(os.path.join(HERE, ".."))
@@ -26,6 +31,7 @@ sys.path.insert(0, os.path.join(SOURCE, "services"))
 
 from core import model_defaults as md  # noqa: E402
 from core import ram_profile  # noqa: E402
+from core import platform_compat as pc  # noqa: E402
 from core.platform_compat import IS_APPLE_SILICON  # noqa: E402
 
 FALLBACK_EMBEDDER = "cl-nagoya/ruri-v3-310m"
@@ -249,13 +255,150 @@ def migrate(env_path: Optional[str], config_dir: str = CONFIG_DIR) -> Dict[str, 
     return out
 
 
+# ── X-close watchdog (Windows launcher only, D-02) ─────────────────────────
+# Native model-service ports torn down when the launcher dies; defined once here.
+WATCHDOG_PORTS: Tuple[int, ...] = (8000, 8001, 8002, 8003, 8004)
+WATCHDOG_POLL_S = 2.0
+SHUTDOWN_DONE = "shutdown.done"
+WATCHDOG_PID = "watchdog.pid"
+
+
+def _wd_log(gr: str, msg: str) -> None:
+    try:
+        logs = os.path.join(gr, "logs")
+        os.makedirs(logs, exist_ok=True)
+        with open(os.path.join(logs, "watchdog.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + msg + "\n")
+    except OSError:
+        pass
+
+
+def teardown(
+    gr: str,
+    ports: Tuple[int, ...] = WATCHDOG_PORTS,
+    runner: Callable[..., Any] = subprocess.run,
+    killer: Callable[[int], List[int]] = pc.kill_port_listeners,
+    listeners_fn: Callable[[int], List[int]] = pc._listener_pids,
+    docker_fn: Callable[[str], Optional[str]] = pc.which_tool,
+) -> None:
+    """Same teardown as the launcher keypress path: compose down in GR, then kill LISTENING owners only.
+
+    Idempotent; never raises (docker missing, compose failure, nothing listening are all fine).
+    """
+    docker = docker_fn("docker")
+    if docker and os.path.isdir(gr):
+        try:
+            r = runner([docker, "compose", "down"], cwd=gr, timeout=120, capture_output=True, text=True)
+            _wd_log(gr, f"teardown: compose down exit {getattr(r, 'returncode', '?')}")
+        except Exception as e:  # noqa: BLE001 - teardown must continue
+            _wd_log(gr, f"teardown: compose down failed: {e}")
+    elif not docker:
+        _wd_log(gr, "teardown: docker not found, skipping compose down")
+    for port in ports:
+        try:
+            owners = listeners_fn(port)
+            if owners:
+                killer(port)
+                _wd_log(gr, f"teardown: port {port} listeners {owners} killed")
+        except Exception as e:  # noqa: BLE001
+            _wd_log(gr, f"teardown: port {port} kill failed: {e}")
+
+
+def watch_launcher(
+    pid: int,
+    gr: str,
+    created: Optional[int],
+    poll: float = WATCHDOG_POLL_S,
+    alive_fn: Callable[[int], bool] = pc.pid_alive,
+    created_fn: Callable[[int], Optional[int]] = pc.process_create_time,
+    teardown_fn: Callable[[str], None] = teardown,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> str:
+    """Poll the launcher PID. ``shutdown.done`` (keypress path) -> exit quietly; launcher gone -> teardown.
+
+    A different creation time for the same PID means the PID was reused: treated as dead.
+    """
+    _wd_log(gr, f"watching launcher pid {pid} (created {created})")
+    done = os.path.join(gr, SHUTDOWN_DONE)
+    while True:
+        if os.path.exists(done):
+            _wd_log(gr, "shutdown-done: launcher tore down normally, exiting without teardown")
+            return "shutdown-done"
+        dead = not alive_fn(pid)
+        if not dead and created is not None and created_fn(pid) != created:
+            dead = True
+        if dead:
+            _wd_log(gr, f"launcher pid {pid} gone: running teardown")
+            teardown_fn(gr)
+            _wd_log(gr, "teardown complete")
+            return "teardown"
+        sleep_fn(poll)
+
+
+def launcher_pid(
+    pid: int, parent_fn: Callable[[int], Optional[Tuple[int, str]]] = pc.process_parent, max_hops: int = 3
+) -> int:
+    """Walk up from ``pid`` past venv ``python.exe`` redirectors; return the first non-python process.
+
+    ``parent_fn(pid)`` returns ``(parent_pid, image_name_of_pid)``. `start /b "%PY%" ...` makes the venv
+    redirector the parent of the real interpreter, so os.getppid() is not the launcher cmd.exe.
+    """
+    cur = pid
+    for _ in range(max_hops):
+        info = parent_fn(cur)
+        if not info:
+            return cur
+        parent, name = info
+        if not parent or not name.lower().startswith("python"):
+            return cur
+        cur = parent
+    return cur
+
+
+def spawn_watchdog(
+    gr: str,
+    ppid_fn: Callable[[], int] = os.getppid,
+    popen: Callable[..., Any] = subprocess.Popen,
+    created_fn: Callable[[int], Optional[int]] = pc.process_create_time,
+    parent_fn: Callable[[int], Optional[Tuple[int, str]]] = pc.process_parent,
+    is_windows: bool = pc.IS_WINDOWS,
+) -> int:
+    """Detach ``watch-launcher`` bound to the launcher cmd.exe (Windows only, D-02)."""
+    if not is_windows:
+        print("[INFO] spawn-watchdog: Windows only (D-02); nothing to do on this OS.")
+        return 0
+    for name in (SHUTDOWN_DONE, WATCHDOG_PID):
+        try:
+            os.remove(os.path.join(gr, name))
+        except OSError:
+            pass
+    target = launcher_pid(ppid_fn(), parent_fn)
+    created = created_fn(target)
+    argv = [sys.executable, os.path.abspath(__file__), "watch-launcher", "--pid", str(target),
+            "--created", str(created if created is not None else -1), "--gr", gr]
+    proc = popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 close_fds=True, **pc.detached_popen_kwargs())
+    _write_text(os.path.join(gr, WATCHDOG_PID), f"{proc.pid}\n")
+    _wd_log(gr, f"spawned watchdog pid {proc.pid} for launcher pid {target}")
+    return 0
+
+
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["download", "llm-path", "llm-args", "write-env", "migrate"])
+    ap.add_argument("command", choices=["download", "llm-path", "llm-args", "write-env", "migrate",
+                                        "spawn-watchdog", "watch-launcher"])
+    ap.add_argument("--gr", default=os.path.join(os.path.expanduser("~"), ".georhizome"))
+    ap.add_argument("--pid", type=int, default=0)
+    ap.add_argument("--created", type=int, default=-1)
     ap.add_argument("--degrade", action="store_true")
     ap.add_argument("--models-dir", default=os.path.join(SOURCE, "models"))
     ap.add_argument("--env", default=os.path.join(SOURCE, "georhizome-ai-source", "server", ".env"))
     a = ap.parse_args(argv)
+    if a.command == "spawn-watchdog":
+        return spawn_watchdog(a.gr)
+    if a.command == "watch-launcher":
+        watch_launcher(a.pid, a.gr, None if a.created < 0 else a.created)
+        return 0
     if a.command == "download":
         return cmd_download(a.models_dir)
     if a.command == "llm-path":

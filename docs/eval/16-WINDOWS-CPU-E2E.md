@@ -43,6 +43,34 @@ Thinking costs chat latency: warm p95 rose from 13.4 s to 34–37 s. The reranke
 Comparison baseline (15-09, 8 GB M1): warm p95 24,649.7 ms, 19 fallbacks ([15-MEM08-MEASUREMENT.md](15-MEM08-MEASUREMENT.md)).
 Thresholds are unchanged; the latency decision belongs to plan 16-15.
 
+## Run 2 (after D-17 override)
+
+Source: `windows-cpu-e2e` run 47000267954 (commit e2aced4), same runner class (16 GB, no GPU).
+Changes vs Run 1: D-17 CPU override for the medium tier (`cpu_overrides`: candidate_count 15, batch_size 4;
+cuda/mps unchanged) and, by user decision (2026-12-03), `reranker.timeout_ms` 23000 -> 50000.
+`cold_timeout_ms` 60000 and Node `wide_candidate_count` 30 unchanged.
+
+| Item | Before (run 46570713355) | After (run 47000267954) |
+|---|---|---|
+| candidate_count / batch_size | 30 / 8 | 15 / 4 |
+| `timeout_ms` | 23000 | 50000 |
+| Reranker cold ms | 36,703 | 17,875 |
+| Reranker warm p95 ms | not measurable (n=0, all 19 over 23000) | 18,468 (n=18) |
+| Reranker warm p50 ms | not measurable | not reported by measure script |
+| Fallbacks (script / node) | 19 / 0 | 0 / 0 |
+| Peak reranker working set | 1,898 MB | 1,740 MB |
+| Swap growth (limit 6144 MB) | 1,325 MB | 1,925 MB |
+| Pagefile start / end | 348 / 2,336 MB | 2,034 / 2,399 MB |
+| `gate_verdict` | FAIL | **PASS** |
+| Chat cold / warm p50 / p95 (informational) | 31,117 / 7,775 / 13,423 ms (no forced thinking) | 29,664 / 21,157 / 28,258 ms (forced thinking) |
+| Grounded answer | PASS | PASS (「吾輩は猫である。」, 1 citation) |
+
+Verdict: warm p95 18,468 ms is below the new `timeout_ms` 50000 and also below the old 23000, with zero fallbacks.
+Docker `docker-core-verify` 47000268172 passed (attempt 2; attempt 1 failed on the external `@vscode/ripgrep` 403 download flake).
+
+### Open items
+- Coworker-laptop Docker Desktop check that `host.docker.internal` reaches the native model services (deferred).
+
 ## Generated report (measure_memory_footprint.py)
 
 

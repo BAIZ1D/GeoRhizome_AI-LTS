@@ -70,3 +70,33 @@ export function assertGrounded({ chunks, manifest }) {
     reasons.push("insufficient citations");
   return { ok: reasons.length === 0, reasons, jaRatio: ratio, sourceCount };
 }
+
+// POST /api/workspace/:slug/stream-chat and collect SSE chunks until close (shared by CI drivers).
+export async function streamChat(base, slug, message, timeoutMs = 600_000) {
+  const t0 = Date.now();
+  const res = await fetch(`${base}/api/workspace/${slug}/stream-chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok || !res.body) throw new Error(`stream-chat HTTP ${res.status}`);
+  const decoder = new TextDecoder();
+  let buf = "";
+  const chunks = [];
+  let closed = false;
+  for await (const part of res.body) {
+    buf += decoder.decode(part, { stream: true });
+    const cut = buf.lastIndexOf("\n\n");
+    if (cut === -1) continue;
+    const parsed = parseSse(buf.slice(0, cut));
+    buf = buf.slice(cut + 2);
+    for (const c of parsed) {
+      chunks.push(c);
+      if (c.close === true) closed = true;
+    }
+    if (closed) break;
+  }
+  if (!closed) chunks.push(...parseSse(buf));
+  return { ms: Date.now() - t0, chunks };
+}

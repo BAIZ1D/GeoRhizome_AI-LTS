@@ -1,5 +1,5 @@
-# CI-only fake docker (never shipped). Removes every real docker from PATH of THIS process and, unless
-# -Mode absent, prepends a docker.cmd recorder: each call appends "%CD%|args" to GR_FAKE_DOCKER_LOG.
+# CI-only fake docker (never shipped). -Mode absent removes every real docker dir from PATH of THIS
+# process; other modes prepend a docker.cmd recorder: each call appends "%CD%|args" to GR_FAKE_DOCKER_LOG.
 # GR_FAKE_DOCKER_MODE=down makes `docker info` exit 1 (Docker Desktop installed but not running).
 param(
     [ValidateSet('absent', 'down', 'running')][string]$Mode = 'running',
@@ -30,7 +30,10 @@ if ($Mode -eq 'absent') {
     if (Get-Command docker -ErrorAction SilentlyContinue) { throw "docker still resolvable in absent mode: $((Get-Command docker).Source)" }
     Write-Host '[OK] docker absent from PATH'
 } else {
-    $env:PATH = (@($Dir) + $kept) -join ';'
+    # Shim goes first; real docker dirs are NOT dropped here because on the hosted runner docker.exe
+    # lives in C:\Windows\System32, and dropping it hid robocopy/cmd from install.ps1 (17-08 run 47014945053).
+    $all = @($env:PATH -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ne $Dir.TrimEnd('\')) })
+    $env:PATH = (@($Dir) + $all) -join ';'
     $src = (Get-Command docker -ErrorAction Stop).Source
     if ($src -ne (Join-Path $Dir 'docker.cmd')) { throw "docker resolves to $src, not the shim" }
     Write-Host "[OK] docker -> shim ($Mode): $src"

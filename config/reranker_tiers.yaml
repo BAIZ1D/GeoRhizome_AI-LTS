@@ -11,7 +11,8 @@
 # cpu_overrides (optional, any tier): keys merged over the tier only when the device
 # resolves to cpu (D-17). medium on CPU: run 46570713355 measured all warm calls
 # above reranker.timeout_ms at 30 candidates / batch 8, so CPU scores 15 / batch 4.
-# cuda/mps keep the tier values; reranker.timeout_ms and wide_candidate_count unchanged.
+# cuda/mps keep the tier values; wide_candidate_count unchanged. reranker.timeout_ms was
+# later raised 23000 -> 50000 by user decision (2026-12-03).
 model: "cl-nagoya/ruri-v3-reranker-310m"
 tiers:
   low:

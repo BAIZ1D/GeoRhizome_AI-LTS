@@ -10,7 +10,7 @@ const path = require("path");
  * - wide_candidate_count: 30 Stage 1 cosine candidates
  * - final_top_k: null -> caller falls back to workspace topN
  * - min_reranker_score: -1.6 raw logits (Phase 1 calibration)
- * - timeout_ms: 23000 warm budget (8 GB loaded p95 14760 ms x 1.5)
+ * - timeout_ms: 50000 warm budget (user decision 2026-12-03: Windows CPU medium tier)
  * - cold_timeout_ms: 60000 budget (M1 8 GB cold load under memory pressure exceeded 38000) when the model may need loading
  * - idle_unload_minutes: 15 (after this much idle time the next call is cold)
  */
@@ -20,7 +20,7 @@ const DEFAULTS = Object.freeze({
   wide_candidate_count: 30,
   final_top_k: null,
   min_reranker_score: -1.6,
-  timeout_ms: 23000,
+  timeout_ms: 50000,
   cold_timeout_ms: 60000,
   idle_unload_minutes: 15,
 });

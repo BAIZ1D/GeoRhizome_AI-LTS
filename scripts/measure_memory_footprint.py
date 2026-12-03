@@ -418,7 +418,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             cfgr = json.load(f)["reranker"]
     except Exception:
         cfgr = {}
-    timeout_ms = float(cfgr.get("timeout_ms", 23000))
+    timeout_ms = float(cfgr.get("timeout_ms", 50000))
     cold_ms = float(cfgr.get("cold_timeout_ms", 60000))
     try:
         with open(os.path.join(REPO, "config", "app_config.json"), encoding="utf-8") as f:

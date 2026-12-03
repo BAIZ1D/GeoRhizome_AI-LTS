@@ -30,7 +30,7 @@
     "activation": "identity",
     "max_length": 512,
     "idle_unload_minutes": 15,
-    "timeout_ms": 23000,
+    "timeout_ms": 50000,
     "cold_timeout_ms": 60000,
     "wide_candidate_count": 30,
     "final_top_k": 10,

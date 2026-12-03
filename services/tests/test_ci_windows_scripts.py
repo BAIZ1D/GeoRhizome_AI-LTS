@@ -97,7 +97,8 @@ def test_userpath_cases_messages_and_order():
     t = _t("install_userpath_cases.ps1")
     absent, down = _ja_messages()
     assert absent in t and down in t
-    assert "GR_UNATTENDED" in t and "GR_CI" not in "\n".join(_code_lines(t)).replace("GR_CI=", "")
+    assert "GR_UNATTENDED" in t and "Remove-Item Env:GR_CI" in t
+    assert not re.search(r"\$env:GR_CI\s*=", t)
     for case in ("absent", "down", "running"):
         assert f"'{case}'" in t, case
     assert re.search(r"-ne 1\)", t)  # absent/down must exit 1

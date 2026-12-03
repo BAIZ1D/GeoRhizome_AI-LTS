@@ -48,12 +48,26 @@ jobs:
             ~\.georhizome\storage\models
           key: ${{ runner.os }}-models-${{ hashFiles('config/app_config.json') }}-v1
 
-      - name: Install (installers/install.ps1, CI mode)
+      # Phase 17-03: the real user path of install.ps1 (no GR_CI). Docker is a CI-only shim
+      # (scripts/ci/windows/docker_shim.ps1); the runner cannot run the Linux container.
+      - name: "Installer user path: Docker absent / not running"
+        shell: powershell
+        run: scripts\ci\windows\install_userpath_cases.ps1 -Cases absent,down
+
+      - name: Install (installers/install.ps1, user path, docker shim running)
         shell: powershell
         env:
-          GR_CI: "1"
+          GR_UNATTENDED: "1"
           GR_LOCAL_SOURCE: ${{ github.workspace }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File installers\install.ps1
+        run: scripts\ci\windows\install_userpath_cases.ps1 -Cases running
+
+      - name: "Desktop shortcuts (.lnk readback)"
+        shell: powershell
+        run: scripts\ci\windows\assert_shortcuts.ps1
+
+      - name: "Update shortcut (branch zip, docker shim)"
+        shell: powershell
+        run: scripts\ci\windows\update_shortcut.ps1
 
       - name: Verify CPU torch
         shell: powershell
@@ -97,6 +111,14 @@ jobs:
           # Parsed OCR docs live on C:, the workspace on D: (upload-artifact needs one root).
           New-Item -ItemType Directory -Force -Path ci-logs\ocr-docs | Out-Null
           Copy-Item "$env:USERPROFILE\.georhizome\source\georhizome-ai-source\server\storage\documents\custom-documents\*.json" ci-logs\ocr-docs -Force -ErrorAction SilentlyContinue
+
+      - name: Upload lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-lifecycle
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/lifecycle-artifacts
 
       - name: Upload evidence
         if: always()

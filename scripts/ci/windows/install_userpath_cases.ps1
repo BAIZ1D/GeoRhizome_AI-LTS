@@ -12,7 +12,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $gr = Join-Path $env:USERPROFILE '.georhizome'
 $art = Join-Path $env:RUNNER_TEMP 'lifecycle-artifacts'
 New-Item -ItemType Directory -Force -Path $art | Out-Null
-$empty = Join-Path $art 'empty.in'
+$empty = Join-Path $art "empty-install_userpath_cases-$([guid]::NewGuid().ToString("N")).in"
 New-Item -ItemType File -Force -Path $empty | Out-Null
 # Exact messages from install.ps1 (static test keeps them in sync).
 $Expect = @{

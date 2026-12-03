@@ -23,7 +23,7 @@ $env:STORAGE_DIR = Join-Path $Root 'georhizome-ai-source\server\storage'
 # TESSDATA_PREFIX comes from install.ps1 (~/.georhizome/tessdata holds jpn/jpn_vert); never point
 # it at Program Files\Tesseract-OCR\tessdata, which has no Japanese models (run 6-12 OCR failure).
 
-$empty = Join-Path $logs 'empty.in'
+$empty = Join-Path $logs "empty-start_services-$([guid]::NewGuid().ToString("N")).in"
 New-Item -ItemType File -Force -Path $empty | Out-Null
 
 function Start-Logged([string]$Exe, [string]$ArgList, [string]$Cwd, [string]$Name) {

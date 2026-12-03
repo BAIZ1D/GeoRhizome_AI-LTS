@@ -8,7 +8,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $gr = Join-Path $env:USERPROFILE '.georhizome'
 $art = Join-Path $env:RUNNER_TEMP 'lifecycle-artifacts'
 New-Item -ItemType Directory -Force -Path $art | Out-Null
-$empty = Join-Path $art 'empty.in'
+$empty = Join-Path $art "empty-update_shortcut-$([guid]::NewGuid().ToString("N")).in"
 New-Item -ItemType File -Force -Path $empty | Out-Null
 
 function Get-NormHash([string]$Path) {

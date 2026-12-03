@@ -10,7 +10,7 @@ $gr = Join-Path $env:USERPROFILE '.georhizome'
 $logs = Join-Path $gr 'logs'
 $art = Join-Path $env:RUNNER_TEMP 'lifecycle-artifacts'
 New-Item -ItemType Directory -Force -Path $logs, $art | Out-Null
-$empty = Join-Path $logs 'empty.in'
+$empty = Join-Path $logs "empty-launch_shortcut-$([guid]::NewGuid().ToString("N")).in"
 New-Item -ItemType File -Force -Path $empty | Out-Null
 
 & (Join-Path $here 'docker_shim.ps1') -Mode running -Log (Join-Path $art 'docker-shim-stack.log')

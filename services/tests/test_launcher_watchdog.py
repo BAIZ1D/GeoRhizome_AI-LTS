@@ -211,13 +211,40 @@ def test_spawn_watchdog_posix_is_notice_only(tmp_path, capsys):
     popen = Popen()
     assert gs.spawn_watchdog(str(tmp_path), popen=popen, is_windows=False) == 0
     assert popen.argv is None
+    assert gs.spawn_watchdog(str(tmp_path), pid=0, popen=popen, is_windows=False) == 0
+    assert popen.argv is None
+
+
+def test_spawn_watchdog_posix_with_pid(tmp_path):
+    (tmp_path / "shutdown.done").write_text("")
+    (tmp_path / "watchdog.pid").write_text("1")
+    popen = Popen()
+    walked = []
+    rc = gs.spawn_watchdog(str(tmp_path), pid=4242, popen=popen, created_fn=lambda p: 99,
+                           parent_fn=lambda p: walked.append(p), ppid_fn=lambda: 1, is_windows=False)
+    assert rc == 0 and walked == []
+    assert not (tmp_path / "shutdown.done").exists()
+    assert (tmp_path / "watchdog.pid").read_text().strip() == "4321"
+    assert popen.argv == [sys.executable, os.path.abspath(gs.__file__), "watch-launcher", "--pid", "4242",
+                          "--created", "99", "--gr", str(tmp_path)]
+    if not pc.IS_WINDOWS:
+        assert popen.kw["start_new_session"] is True
 
 
 def test_main_parses_watchdog_commands(monkeypatch, tmp_path):
     got: Dict[str, Any] = {}
     monkeypatch.setattr(gs, "watch_launcher", lambda pid, gr, created, **kw: got.update(pid=pid, gr=gr, created=created) or "teardown")
-    monkeypatch.setattr(gs, "spawn_watchdog", lambda gr, **kw: got.update(spawn=gr) or 0)
+    monkeypatch.setattr(gs, "spawn_watchdog", lambda gr, **kw: got.update(spawn=gr, kw=kw) or 0)
     assert gs.main(["watch-launcher", "--pid", "12", "--created", "34", "--gr", str(tmp_path)]) == 0
     assert got["pid"] == 12 and got["created"] == 34 and got["gr"] == str(tmp_path)
     assert gs.main(["spawn-watchdog", "--gr", str(tmp_path)]) == 0
-    assert got["spawn"] == str(tmp_path)
+    assert got["spawn"] == str(tmp_path) and not got["kw"].get("pid")
+    assert gs.main(["spawn-watchdog", "--gr", str(tmp_path), "--pid", "4242"]) == 0
+    assert got["kw"]["pid"] == 4242
+
+
+def test_main_teardown_subcommand(monkeypatch, tmp_path):
+    calls: List[str] = []
+    monkeypatch.setattr(gs, "teardown", lambda gr, **kw: calls.append(gr))
+    assert gs.main(["teardown", "--gr", str(tmp_path)]) == 0
+    assert calls == [str(tmp_path)]

@@ -17,10 +17,42 @@ from core import platform_compat as pc  # noqa: E402
 # ── platform_compat.process_create_time / process_parent ────────────────────
 def test_process_create_time_current_pid_never_raises():
     t = pc.process_create_time(os.getpid())
-    if pc.IS_WINDOWS or sys.platform.startswith("linux"):
+    if pc.IS_WINDOWS or sys.platform.startswith("linux") or sys.platform == "darwin":
         assert isinstance(t, int) and t > 0
     else:
         assert t is None or isinstance(t, int)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ps lstart probe")
+def test_process_create_time_darwin_stable():
+    a = pc.process_create_time(os.getpid())
+    b = pc.process_create_time(os.getpid())
+    assert isinstance(a, int) and a > 0 and a == b
+
+
+def test_parse_lstart():
+    assert isinstance(pc._parse_lstart("Thu Dec  4 10:11:12 2026\n"), int)
+    assert pc._parse_lstart("Thu Dec  4 10:11:12 2026") > 0
+    assert pc._parse_lstart("") is None
+    assert pc._parse_lstart("garbage") is None
+
+
+def test_process_create_time_darwin_branch_with_fake_ps(monkeypatch):
+    import subprocess as sp
+
+    class R:
+        def __init__(self, out):
+            self.stdout, self.returncode = out, 0
+
+    monkeypatch.setattr(pc.sys, "platform", "darwin")
+    monkeypatch.setattr(pc, "IS_WINDOWS", False)
+    seen = []
+    monkeypatch.setattr(sp, "run", lambda argv, **kw: seen.append((argv, kw)) or R("Thu Dec  4 10:11:12 2026\n"))
+    assert isinstance(pc.process_create_time(1234), int)
+    assert seen[0][0] == ["/bin/ps", "-o", "lstart=", "-p", "1234"]
+    assert seen[0][1]["env"]["LC_ALL"] == "C"
+    monkeypatch.setattr(sp, "run", lambda argv, **kw: R(""))
+    assert pc.process_create_time(1234) is None
 
 
 @pytest.mark.parametrize("pid", [None, 0, -1, 2**31 - 2])

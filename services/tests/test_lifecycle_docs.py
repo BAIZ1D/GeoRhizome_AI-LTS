@@ -57,3 +57,36 @@ def test_g4_keypress_not_claimed_by_stop_flag():
     g4 = " ".join(_rows()["G4"])
     assert "stop.flag" in g4 and "real Enter: Manual" in g4
     assert "real X: Manual" in g4
+
+
+# ── 18-05: macOS dev-laptop checklist ───────────────────────────────────────
+MAC_CHECKLIST = REPO / "docs" / "MAC-LIFECYCLE-CHECKLIST.md"
+
+
+def _section(t: str, head: str) -> str:
+    i = t.index(head)
+    j = t.find("\n## ", i + len(head))
+    return t[i:] if j < 0 else t[i:j]
+
+
+def test_mac_checklist_bilingual_same_steps():
+    t = MAC_CHECKLIST.read_text(encoding="utf-8")
+    assert len(t.splitlines()) >= 40
+    en, ja = _section(t, "## English"), _section(t, "## 日本語")
+    step = re.compile(r"^\|\s*(\d+)\s*\|", re.M)
+    n_en, n_ja = step.findall(en), step.findall(ja)
+    assert n_en and n_en == n_ja
+    assert len(JA.findall(ja)) > 200 and len(JA.findall(en)) < 20
+    for col in ("Pass/Fail", "合否"):
+        assert col in t, col
+
+
+def test_mac_checklist_keywords():
+    t = MAC_CHECKLIST.read_text(encoding="utf-8")
+    for kw in ("install.sh", "GeoRhizome AI.app", "Update GeoRhizome AI.app", "Enter", "Cmd-W", "Cmd-Q",
+               "kill -9", "shutdown.done", "watchdog.log", "lsof -nP -iTCP:8000-8004 -sTCP:LISTEN", "docker ps",
+               "georhizome-core", "localhost:3001", "sysctl vm.swapusage", "Windows"):
+        assert kw in t, kw
+    ja = _section(t, "## 日本語")
+    for kw in ("Cmd-W", "Cmd-Q", "kill -9", "sysctl vm.swapusage", "アイコン", "ワークスペース"):
+        assert kw in ja, kw

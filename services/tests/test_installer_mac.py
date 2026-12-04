@@ -58,8 +58,9 @@ def test_tesseract_langs_checked():
 
 def test_app_icon():
     desk = _block(SH, "# 11. Desktop shortcuts", "# 12.")
-    assert desk.count("georhizome.icns") >= 2
-    assert desk.count("Contents/Resources/applet.icns") >= 2
+    assert "installers/georhizome.icns" in desk
+    for app in ("GeoRhizome AI.app", "Update GeoRhizome AI.app"):
+        assert f'{app}/Contents/Resources/applet.icns"' in desk, app
     assert "rm -rf" in desk
     icns = os.path.join(INST, "georhizome.icns")
     assert os.path.isfile(icns) and os.path.getsize(icns) > 0

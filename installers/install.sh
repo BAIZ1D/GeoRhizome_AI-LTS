@@ -89,6 +89,44 @@ fi
     fastapi uvicorn psutil pyyaml requests
 # Sparse (SPLADE) tokenizer deps: sdist-only unidic-lite (built from source; binary-only mode must not be used).
 "$VENV_PYTHON" -m pip install "fugashi==1.5.2" "unidic-lite==1.0.8" || { echo "[ERROR] 形態素解析パッケージ (fugashi/unidic-lite) のインストールに失敗しました"; exit 1; }
+
+# 7b. Native OCR: Tesseract + pinned jpn/jpn_vert tessdata_best + pinned PyMuPDF stack (same pins as install.ps1).
+echo "[STEP] ネイティブOCR (Tesseract / PyMuPDF) を構成しています..."
+if ! command -v tesseract > /dev/null 2>&1; then
+    if [ "$OS_TYPE" = "Darwin" ] && command -v brew > /dev/null 2>&1; then
+        brew install tesseract || fail "Tesseract のインストールに失敗しました。手動で brew install tesseract を実行してください。"
+    else
+        fail "tesseract が見つかりません。brew install tesseract (Linux はパッケージマネージャ) でインストールしてから再実行してください。"
+    fi
+fi
+TESSDATA_BASE="https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec"
+TESSDATA_DIR="$INSTALL_DIR/tessdata"
+mkdir -p "$TESSDATA_DIR"
+tessdata_sha() {
+    case "$1" in
+        jpn.traineddata) echo "36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79" ;;
+        jpn_vert.traineddata) echo "1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548" ;;
+    esac
+}
+sha_ok() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | awk '{print $1}')" = "$2" ]; }
+for TD_NAME in jpn.traineddata jpn_vert.traineddata; do
+    TD_DEST="$TESSDATA_DIR/$TD_NAME"
+    TD_SHA="$(tessdata_sha "$TD_NAME")"
+    if ! sha_ok "$TD_DEST" "$TD_SHA"; then
+        curl -fsSL -o "$TD_DEST" "$TESSDATA_BASE/$TD_NAME" || { rm -f "$TD_DEST"; fail "$TD_NAME のダウンロードに失敗しました。"; }
+        if ! sha_ok "$TD_DEST" "$TD_SHA"; then
+            rm -f "$TD_DEST"
+            fail "$TD_NAME の SHA256 が一致しません。"
+        fi
+    fi
+done
+# Process scope only; the launcher exports TESSDATA_PREFIX itself (no shell rc edits).
+export TESSDATA_PREFIX="$TESSDATA_DIR"
+TESS_LANGS="$(tesseract --list-langs 2>&1)" || fail "tesseract --list-langs に失敗しました。"
+if ! grep -q '^jpn$' <<< "$TESS_LANGS" || ! grep -q '^jpn_vert$' <<< "$TESS_LANGS"; then
+    fail "Tesseract に jpn / jpn_vert 言語データが認識されていません: $TESS_LANGS"
+fi
+"$VENV_PYTHON" -m pip install PyMuPDF==2.2 pymupdf4llm==2.2 pytesseract==0.3.13 || fail "OCR パッケージのインストールに失敗しました"
 echo "   ネイティブAI環境の構築が完了しました。"
 
 # 8. server/.env (created if missing) + legacy-default migration on re-install
@@ -133,8 +171,14 @@ chmod +x "$INSTALL_DIR/update_georhizome.command"
 # 11. Desktop shortcuts
 echo "[STEP] デスクトップにショートカットを作成しています..."
 if [ "$OS_TYPE" = "Darwin" ]; then
+    APP_ICON="$SOURCE_DIR/installers/georhizome.icns"
+    rm -rf "$HOME/Desktop/GeoRhizome AI.app" "$HOME/Desktop/Update GeoRhizome AI.app"
     osacompile -e "do shell script \"open \\\"$INSTALL_DIR/start_georhizome.command\\\"\"" -o "$HOME/Desktop/GeoRhizome AI.app"
+    cp "$APP_ICON" "$HOME/Desktop/GeoRhizome AI.app/Contents/Resources/applet.icns"
+    touch "$HOME/Desktop/GeoRhizome AI.app"
     osacompile -e "do shell script \"open \\\"$INSTALL_DIR/update_georhizome.command\\\"\"" -o "$HOME/Desktop/Update GeoRhizome AI.app"
+    cp "$APP_ICON" "$HOME/Desktop/Update GeoRhizome AI.app/Contents/Resources/applet.icns"
+    touch "$HOME/Desktop/Update GeoRhizome AI.app"
 else
     cat << 'EOF_LINUX' > "$HOME/Desktop/GeoRhizome_AI.desktop"
 [Desktop Entry]

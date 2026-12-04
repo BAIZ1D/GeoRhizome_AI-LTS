@@ -93,8 +93,8 @@ function groundingReminder(userPrompt) {
     ? userPrompt.map((p) => p?.text || "").join(" ")
     : String(userPrompt || "");
   if (JA_RE.test(text))
-    return "上の文脈だけを根拠に、日本語で答えてください。根拠となる文を文脈から一字一句そのまま「」で引用し、その後に簡潔に答えてください。\n";
-  return "Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then answer briefly.\n";
+    return "上の文脈だけを根拠に、日本語で答えてください。根拠となる文を文脈から一字一句そのまま「」で引用し、続けてその引用が質問にどう答えているかを日本語の完全な文で1〜2文で説明してください。引用だけで終わらせないでください。出典を示す場合も日本語で（1ページ）のように書いてください。\n";
+  return "Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then explain in 1-2 full sentences how it answers the question; answer with full sentences, not just the quote. Write any page citation in English, e.g. (page 1).\n";
 }
 
 module.exports = {

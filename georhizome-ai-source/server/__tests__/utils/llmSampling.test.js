@@ -35,6 +35,8 @@ describe("loadLlmSampling", () => {
       top_k: 20,
       min_p: 0,
       presence_penalty: 0,
+      frequency_penalty: 0,
+      repeat_penalty: 1.1,
       seed: 42,
     });
   });

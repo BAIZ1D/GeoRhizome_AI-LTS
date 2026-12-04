@@ -9,7 +9,7 @@
  *
  * llama_cpp.server (llama-cpp-python 0.3.19) has no sampling CLI flags, so the
  * launcher cannot set these; enforcement happens per request here instead.
- * repeat_penalty is intentionally left at the llama default.
+ * repeat_penalty / frequency_penalty pass through only when set in config.
  */
 const fs = require("fs");
 const path = require("path");
@@ -48,6 +48,10 @@ function loadLlmSampling(configPath) {
   if (cfg.send_llamacpp_fields !== false) {
     out.top_k = num(cfg.top_k, FALLBACK.top_k);
     out.min_p = num(cfg.min_p, FALLBACK.min_p);
+    // llama_cpp.server request fields; only sent when configured.
+    for (const k of ["repeat_penalty", "frequency_penalty"])
+      if (typeof cfg[k] === "number" && Number.isFinite(cfg[k]))
+        out[k] = cfg[k];
   }
   // Fixed per-request seed (llama-cpp-python otherwise seeds randomly at model load, so
   // identical prompts gave different answers across runs). Integer only; omitted if unset.

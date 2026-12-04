@@ -154,6 +154,27 @@ def scan_stale_hits(root: str = REPO) -> List[str]:
     return hits
 
 
+def tessdata_pins(text: str) -> set:
+    """Pinned tessdata_best base (commit e12c65a...) + the 64-hex SHA256s next to *.traineddata."""
+    pins = set(re.findall(r"https://raw\.githubusercontent\.com/tesseract-ocr/tessdata_best/[0-9a-f]{40}", text))
+    for line in text.splitlines():
+        if "traineddata" in line:
+            pins.update(re.findall(r"\b[0-9a-f]{64}\b", line))
+    return pins
+
+
+def ocr_pins(text: str) -> set:
+    return set(re.findall(r"\b(?:PyMuPDF|pymupdf4llm|pytesseract)==[\w.]+", text))
+
+
+def mac_launcher_ok(text: str) -> bool:
+    """trap covering HUP+TERM+INT, spawn-watchdog bound to $$, shutdown.done written, no pkill -f."""
+    trap = any(re.match(r"\s*trap\s+'[^']*cleanup", l) and all(re.search(rf"\b{s}\b", l) for s in ("HUP", "TERM", "INT"))
+               for l in text.splitlines())
+    return (trap and 'spawn-watchdog --gr "$GR" --pid $$' in text and "shutdown.done" in text
+            and "pkill -f" not in text)
+
+
 def checks() -> List[Tuple[str, Callable[[], bool]]]:
     sh, ps = _read(SH), _read(PS1)
     both = {"install.sh": sh, "install.ps1": ps}
@@ -214,6 +235,10 @@ def checks() -> List[Tuple[str, Callable[[], bool]]]:
         ("OTA updaters migrate .env", lambda: all("georhizome_setup.py" in t and " migrate" in t for t in both.values())),
         ("compose template single source", compose_single_source),
         ("compose restart no (D-01)", compose_restart_no),
+        ("tessdata pins identical sh/ps1", lambda: len(tessdata_pins(ps)) == 3 and tessdata_pins(sh) == tessdata_pins(ps)),
+        ("OCR pip pins identical sh/ps1", lambda: len(ocr_pins(ps)) == 3 and ocr_pins(sh) == ocr_pins(ps)),
+        ("mac launcher: trap HUP+TERM+INT, spawn-watchdog --pid $$, shutdown.done, no pkill -f",
+         lambda: mac_launcher_ok(_read(LAUNCH_SH))),
         ("nested georhizome-ai-source/services removed", lambda: not os.path.exists(os.path.join(REPO, "georhizome-ai-source", "services"))),
     ]
 

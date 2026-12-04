@@ -19,6 +19,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import sys
+import time
 from typing import List, Optional, Tuple
 import platform
 
@@ -113,7 +114,8 @@ def process_create_time(pid: Optional[int]) -> Optional[int]:
     """Creation time of ``pid`` as an opaque int, or None (dead/invalid/unsupported). Never raises.
 
     Used to detect PID reuse. Windows: ``OpenProcess`` + ``GetProcessTimes`` (FILETIME, 100 ns ticks).
-    Linux: ``/proc/<pid>/stat`` starttime (clock ticks). Other POSIX: None.
+    Linux: ``/proc/<pid>/stat`` starttime (clock ticks). macOS: ``ps -o lstart=`` (epoch seconds).
+    Other POSIX: None.
     """
     try:
         if not pid or int(pid) <= 0:
@@ -139,9 +141,25 @@ def process_create_time(pid: Optional[int]) -> Optional[int]:
             with open(f"/proc/{pid}/stat", encoding="utf-8", errors="ignore") as f:
                 stat = f.read()
             return int(stat.rsplit(")", 1)[1].split()[19])
+        if sys.platform == "darwin":
+            env = dict(os.environ, LC_ALL="C")
+            r = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
+                               text=True, timeout=5, env=env)
+            return _parse_lstart(r.stdout or "")
     except Exception:
         return None
     return None
+
+
+def _parse_lstart(text: str) -> Optional[int]:
+    """Parse ``ps -o lstart=`` output (C locale, e.g. ``Thu Dec  4 10:11:12 2026``) to epoch seconds."""
+    try:
+        s = " ".join((text or "").split())
+        if not s:
+            return None
+        return int(time.mktime(time.strptime(s, "%a %b %d %H:%M:%S %Y")))
+    except Exception:
+        return None
 
 
 def process_parent(pid: Optional[int]) -> Optional[Tuple[int, str]]:

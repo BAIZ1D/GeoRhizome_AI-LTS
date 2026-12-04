@@ -1,0 +1,43 @@
+name: macOS installer (optional)
+
+# Optional static + shim-based checks for the macOS installer and launcher (phase 18, MAC-07).
+# GitHub macOS runners have no Docker, so nothing here pulls images or starts containers/models:
+# the launcher tests run the real .command against fake docker/python/lsof/open shims.
+on:
+  push:
+    branches: [main, mac/installer-parity]
+    paths:
+      - "installers/**"
+      - "services/core/**"
+      - "services/tests/test_installer_mac.py"
+      - "services/tests/test_launcher_command_mac.py"
+      - "services/tests/test_launcher_watchdog.py"
+      - "services/tests/test_installer_parity.py"
+      - "scripts/check_installer_parity.py"
+      - ".github/workflows/macos-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-static:
+    runs-on: macos-14
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: python -m pip install pytest psutil pyyaml
+      - name: bash -n
+        run: |
+          bash -n installers/install.sh
+          bash -n installers/start_georhizome.command
+      - name: Parity checker
+        run: python scripts/check_installer_parity.py
+      - name: Mac installer tests
+        working-directory: services
+        run: python -m pytest tests/test_installer_mac.py tests/test_launcher_command_mac.py tests/test_launcher_watchdog.py tests/test_installer_parity.py -q

@@ -188,3 +188,33 @@ def test_update_zip_url_seam_and_compose_refresh():
     # compose template copied over %GR%\docker-compose.yml before the pull
     assert re.search(r"georhizome-compose\.yml[^\n]*docker-compose\.yml", upd)
     assert refresh < upd.index("docker compose pull")
+
+
+# ── 18-04: mac parity checks must bite on drift ─────────────────────────────
+def _txt(path):
+    return open(path, encoding="utf-8-sig").read()
+
+
+def test_tessdata_pins_extracted_and_equal():
+    sh, ps = _txt(cip.SH), _txt(cip.PS1)
+    pins = cip.tessdata_pins(ps)
+    assert len(pins) == 3 and any("e12c65a" in p for p in pins)
+    assert cip.tessdata_pins(sh) == pins
+    mutated = sh.replace("36bdf9ac823f5911", "36bdf9ac823f5912")
+    assert cip.tessdata_pins(mutated) != pins
+
+
+def test_ocr_pins_extracted_and_equal():
+    sh, ps = _txt(cip.SH), _txt(cip.PS1)
+    assert cip.ocr_pins(ps) == {"PyMuPDF==2.2", "pymupdf4llm==2.2", "pytesseract==0.3.13"}
+    assert cip.ocr_pins(sh) == cip.ocr_pins(ps)
+    assert cip.ocr_pins(sh.replace("pytesseract==0.3.13", "pytesseract==0.3.10")) != cip.ocr_pins(ps)
+
+
+def test_mac_launcher_ok_bites():
+    t = _txt(cip.LAUNCH_SH)
+    assert cip.mac_launcher_ok(t)
+    assert not cip.mac_launcher_ok(re.sub(r"trap 'cleanup; exit 0' HUP TERM INT", "trap 'cleanup; exit 0' TERM INT", t))
+    assert not cip.mac_launcher_ok(t.replace('--pid $$', ''))
+    assert not cip.mac_launcher_ok(t.replace("shutdown.done", "shutdown.txt"))
+    assert not cip.mac_launcher_ok(t + "\npkill -f llama_cpp.server\n")

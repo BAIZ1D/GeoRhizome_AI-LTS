@@ -114,9 +114,11 @@ describe("llmReasoning", () => {
     expect(ja).toMatch(/文で説明/);
     expect(ja).toMatch(/引用だけ/);
     expect(ja).toMatch(/ページ/);
+    expect(ja).toMatch(/思考を終えた後/);
     expect(ja).not.toMatch(/例[:：]/);
     const en = groundingReminder("Who is the narrator?");
     expect(en).toMatch(/full sentences/);
     expect(en).toMatch(/not just the quote/);
+    expect(en).toMatch(/after you finish thinking/);
   });
 });

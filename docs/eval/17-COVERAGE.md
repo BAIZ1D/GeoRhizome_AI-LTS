@@ -31,3 +31,13 @@ the unchanged Japanese-ratio gate on model output variance, see Limits), windows
 - Model output variance: docker-core-verify run 47020528299 attempt 1 failed the Japanese-ratio gate (answer
   `「吾輩は猫である」（Page 1）`, ratio 0.438). The gate, fixture and question were not changed; the two
   following attempts on the same commit passed.
+- 17-09 flake fix (commit 2f41883): the system directive now requires the quote plus 1-2 full sentences in the
+  user's language and a same-language citation (（1ページ）, not "Page 1"); the Japanese grounding reminder asks
+  for Japanese sentences and a Japanese citation. `llm.sampling` gained config-only `repeat_penalty` (1.1, the
+  llama_cpp.server default made explicit) and `frequency_penalty` (0.0); temperature stays 0.3 (no evidence
+  that it caused the bare-quote answers; llama_cpp.server has no `min_tokens` that skips thinking tokens).
+  Green on 2f41883: docker-core-verify run 47251471876 attempts 1+2, windows-cpu-e2e run 47251471982 attempts 1+2.
+  Lowest jaRatio after the fix was 0.714 (bare quote with Japanese citation `（1ページ）吾輩は猫である。`) versus
+  0.412-0.438 before. A longer, structural reminder (2eb048e, e1e5ab2) made chat 4 draft the answer inside
+  `<think>` and emit nothing (docker-core-verify 47233046347 attempt 2, 47238909426 attempt 2), so it was shortened.
+  Gates, fixture, question and keyword are unchanged.

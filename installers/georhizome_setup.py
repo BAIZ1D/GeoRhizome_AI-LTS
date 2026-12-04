@@ -6,9 +6,12 @@
   georhizome_setup.py write-env  --env PATH          create server/.env if missing (UTF-8, no BOM)
   georhizome_setup.py llm-args [--degrade]           print llama_cpp.server flags for this machine's RAM tier
   georhizome_setup.py migrate    --env PATH          OTA: replace legacy default LLM only if still set
-  georhizome_setup.py spawn-watchdog --gr DIR        Windows: detach a watchdog bound to the launcher cmd.exe
+  georhizome_setup.py spawn-watchdog --gr DIR [--pid N]
+                                                     Windows + macOS: detach a watchdog bound to the launcher
+                                                     (Windows: cmd.exe walk; macOS: --pid $$ required)
   georhizome_setup.py watch-launcher --pid N --created T --gr DIR
-                                                     Windows: tear down when the launcher dies (X-close)
+                                                     Windows + macOS: tear down when the launcher dies (X-close)
+  georhizome_setup.py teardown --gr DIR              compose down in DIR + kill LISTENING owners of 8000-8004
 
 Defaults come from config/app_config.json (`llm`, `embedding`, `reranker`) and
 config/model_catalog.json; literal fallbacks live in services/core/model_defaults.py.
@@ -255,7 +258,7 @@ def migrate(env_path: Optional[str], config_dir: str = CONFIG_DIR) -> Dict[str, 
     return out
 
 
-# ── X-close watchdog (Windows launcher only, D-02) ─────────────────────────
+# ── X-close watchdog (Windows + macOS launchers, D-02) ──────────────────────
 # Native model-service ports torn down when the launcher dies; defined once here.
 WATCHDOG_PORTS: Tuple[int, ...] = (8000, 8001, 8002, 8003, 8004)
 WATCHDOG_POLL_S = 2.0
@@ -362,17 +365,22 @@ def spawn_watchdog(
     created_fn: Callable[[int], Optional[int]] = pc.process_create_time,
     parent_fn: Callable[[int], Optional[Tuple[int, str]]] = pc.process_parent,
     is_windows: bool = pc.IS_WINDOWS,
+    pid: Optional[int] = None,
 ) -> int:
-    """Detach ``watch-launcher`` bound to the launcher cmd.exe (Windows only, D-02)."""
-    if not is_windows:
-        print("[INFO] spawn-watchdog: Windows only (D-02); nothing to do on this OS.")
+    """Detach ``watch-launcher`` bound to the launcher (Windows cmd.exe or macOS bash ``$$``, D-02).
+
+    Windows: walks up from the parent past venv redirectors unless ``pid`` is given. POSIX: ``pid``
+    (the launcher's ``$$``) is required; without it only a notice is printed.
+    """
+    if not is_windows and not (pid and pid > 0):
+        print("[INFO] spawn-watchdog: --pid <launcher pid> required on this OS; nothing to do.")
         return 0
     for name in (SHUTDOWN_DONE, WATCHDOG_PID):
         try:
             os.remove(os.path.join(gr, name))
         except OSError:
             pass
-    target = launcher_pid(ppid_fn(), parent_fn)
+    target = int(pid) if pid and pid > 0 else launcher_pid(ppid_fn(), parent_fn)
     created = created_fn(target)
     argv = [sys.executable, os.path.abspath(__file__), "watch-launcher", "--pid", str(target),
             "--created", str(created if created is not None else -1), "--gr", gr]
@@ -386,7 +394,7 @@ def spawn_watchdog(
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["download", "llm-path", "llm-args", "write-env", "migrate",
-                                        "spawn-watchdog", "watch-launcher"])
+                                        "spawn-watchdog", "watch-launcher", "teardown"])
     ap.add_argument("--gr", default=os.path.join(os.path.expanduser("~"), ".georhizome"))
     ap.add_argument("--pid", type=int, default=0)
     ap.add_argument("--created", type=int, default=-1)
@@ -395,7 +403,10 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--env", default=os.path.join(SOURCE, "georhizome-ai-source", "server", ".env"))
     a = ap.parse_args(argv)
     if a.command == "spawn-watchdog":
-        return spawn_watchdog(a.gr)
+        return spawn_watchdog(a.gr, pid=a.pid or None)
+    if a.command == "teardown":
+        teardown(a.gr)
+        return 0
     if a.command == "watch-launcher":
         watch_launcher(a.pid, a.gr, None if a.created < 0 else a.created)
         return 0

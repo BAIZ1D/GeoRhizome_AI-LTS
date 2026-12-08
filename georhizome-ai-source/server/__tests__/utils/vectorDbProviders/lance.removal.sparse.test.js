@@ -268,9 +268,11 @@ describe("removal paths leave no sparse data (IDX-04)", () => {
     jest.doMock("../../../models/workspace", () => ({
       Workspace: { get: jest.fn(async () => ({ id: 9, slug })) },
     }));
+    const settingsDelete = jest.fn(async () => ({ count: 1 }));
     jest.doMock("../../../utils/prisma", () => ({
       $transaction: async (fn) =>
         fn({
+          system_settings: { deleteMany: settingsDelete },
           workspace_documents: {
             findMany: async () => [],
             deleteMany: async () => {},
@@ -289,6 +291,9 @@ describe("removal paths leave no sparse data (IDX-04)", () => {
     } = require("../../../utils/knowledgeSync/wipe");
     await wipeWorkspace({ slug, userId: 1, multiUser: false });
     expect(fsx.existsSync(path.join(lanceDir(), `${slug}.lance`))).toBe(false);
+    expect(settingsDelete).toHaveBeenCalledWith({
+      where: { label: `ks_sparse_build_${slug}` },
+    });
   });
 
   test("vector-cache payload carries no sparse keys", async () => {
@@ -344,9 +349,11 @@ describe("removal paths leave no sparse data (IDX-04)", () => {
     jest.doMock("../../../models/workspace", () => ({
       Workspace: { get: jest.fn(async () => ({ id: 9, slug })) },
     }));
+    const settingsDelete = jest.fn(async () => ({ count: 1 }));
     jest.doMock("../../../utils/prisma", () => ({
       $transaction: async (fn) =>
         fn({
+          system_settings: { deleteMany: settingsDelete },
           workspace_documents: {
             findMany: async () => [],
             deleteMany: async () => {},
@@ -364,7 +371,9 @@ describe("removal paths leave no sparse data (IDX-04)", () => {
     } = require("../../../utils/knowledgeSync/wipe");
     await wipeWorkspace({ slug, userId: 1, multiUser: false });
     expect(fsx.existsSync(path.join(lanceDir(), `${stage}.lance`))).toBe(false);
-    expect(fsx.existsSync(markerFile)).toBe(false);
+    expect(fsx.existsSync(markerFile)).toBe(false);    expect(settingsDelete).toHaveBeenCalledWith({
+      where: { label: `ks_sparse_build_${slug}` },
+    });
   });
 
   test("dropTable failure surfaces as error (not swallowed by provider)", async () => {

@@ -94,6 +94,29 @@ describe("secrets", () => {
     });
     expect(mockStore.size).toBe(0);
   });
+  test("ghs_ token rejected by default, accepted only via pat_prefixes", async () => {
+    const cfg = require("../../utils/knowledgeSync/config");
+    const ghs = "ghs_" + "b".repeat(36);
+    await expect(secrets.setPat(ghs)).rejects.toMatchObject({
+      code: "KS_E_PAT_INVALID",
+    });
+    expect(mockStore.size).toBe(0);
+    const spy = jest
+      .spyOn(cfg, "getPatPrefixes")
+      .mockReturnValue(["ghp_", "github_pat_", "ghs_"]);
+    try {
+      await secrets.setPat(ghs);
+      expect(await secrets.getPat()).toBe(ghs);
+      await expect(secrets.setPat("gho_" + "c".repeat(36))).rejects.toMatchObject(
+        { code: "KS_E_PAT_INVALID" }
+      );
+      await expect(secrets.setPat("ghs_short")).rejects.toMatchObject({
+        code: "KS_E_PAT_INVALID",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
   test("undecryptable -> not configured", async () => {
     mockStore.set("ks_github_pat", {
       label: "ks_github_pat",

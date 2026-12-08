@@ -61,6 +61,8 @@ const DEFAULTS = Object.freeze({
   tag_reserved_max_bumps: 5,
   /** Catalog release tag prefix (only source of the prefix). */
   catalog_tag_prefix: "ks-catalog-",
+  /** Accepted GitHub token prefixes for the stored PAT. */
+  pat_prefixes: Object.freeze(["ghp_", "github_pat_"]),
 });
 
 function candidatePaths() {
@@ -73,6 +75,9 @@ function candidatePaths() {
 const posInt = (v) => Number.isSafeInteger(v) && v > 0;
 const posNum = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 const str = (v) => typeof v === "string" && v.trim().length > 0;
+const PREFIX_RE = /^[a-z][a-z0-9_]{1,10}_$/;
+const prefixList = (v) =>
+  Array.isArray(v) && v.length > 0 && v.every((x) => PREFIX_RE.test(x));
 
 function pick(src, key, def, ok) {
   return src && ok(src[key]) ? src[key] : def;
@@ -247,4 +252,20 @@ function getKnowledgeSyncConfig({ configPath } = {}) {
   return cfg;
 }
 
-module.exports = { getKnowledgeSyncConfig, DEFAULTS, candidatePaths };
+/**
+ * Accepted PAT prefixes, read apart from getKnowledgeSyncConfig so token-like
+ * strings never ride along in the cfg handed to token-free transports.
+ */
+function getPatPrefixes({ configPath } = {}) {
+  const raw = readRaw(configPath);
+  const ks =
+    raw && typeof raw.knowledge_sync === "object" ? raw.knowledge_sync : null;
+  return [...pick(ks, "pat_prefixes", DEFAULTS.pat_prefixes, prefixList)];
+}
+
+module.exports = {
+  getKnowledgeSyncConfig,
+  getPatPrefixes,
+  DEFAULTS,
+  candidatePaths,
+};

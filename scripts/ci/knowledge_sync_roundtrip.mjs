@@ -275,6 +275,17 @@ async function main() {
     );
     result.tagProbe = await step("probe: deleted non-immutable release frees its tag", probeTagReuse);
 
+    {
+      // Shape only (never the value): diagnoses KS_E_PAT_INVALID without leaking.
+      const m = TOKEN.match(/^([a-z_]+?_)(.*)$/s);
+      result.tokenShape = {
+        prefix: m ? m[1] : null,
+        length: TOKEN.length,
+        bodyCharsetOk: m ? /^[A-Za-z0-9_]{20,}$/.test(m[2]) : false,
+        otherChars: [...new Set((m ? m[2] : TOKEN).replace(/[A-Za-z0-9_]/g, ""))].join(""),
+      };
+      log(`token shape ${JSON.stringify(result.tokenShape)}`);
+    }
     await step("set PAT via PUT /knowledge-sync/pat", async () => {
       const { data } = await api("PUT", "/knowledge-sync/pat", { pat: TOKEN });
       if (data?.pat?.configured !== true || data.pat.last4 !== TOKEN.slice(-4))

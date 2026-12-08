@@ -162,6 +162,7 @@ with open(p, "w", encoding="utf-8") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
 print(f"[ks-rt] CI knowledge_sync overrides: prefix={ks['catalog_tag_prefix']} repo={ks['repo']}")
 PY2
+  docker exec georhizome-core node -e 'const c=require("/app/server/utils/knowledgeSync/config");console.log("[ks-rt] container pat_prefixes="+JSON.stringify(c.getPatPrefixes())+" prefix="+c.getKnowledgeSyncConfig().catalog_tag_prefix)' || true
   ks_rc=0
   node "$REPO/scripts/ci/knowledge_sync_roundtrip.mjs" --base http://127.0.0.1:3001 \
     --config "$APP_CFG" --out "$OUT_DIR/ks-roundtrip.json" \

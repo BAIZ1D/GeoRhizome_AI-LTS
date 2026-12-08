@@ -9,8 +9,10 @@ on:
     branches:
       - ci/windows-e2e
 
+# contents: write is for the phase 19 Knowledge Sync round trip only: it creates and then
+# deletes uniquely named ks-ci-<run>-<attempt>-* / ks-<rid>-v* releases on this repo.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: docker-core-verify-${{ github.ref }}
@@ -60,7 +62,22 @@ jobs:
       - name: Run container against host services + E2E (+ compose lifecycle)
         env:
           GR_COMPOSE_LIFECYCLE: "1"
+          GR_KS_ROUNDTRIP: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci/run_core_container.sh
+
+      # Runs even when the job failed or was cancelled mid-round-trip: deletes only this
+      # run's CI releases/tags (catalog prefix, probe tag, the run's workspace rid).
+      - name: Knowledge Sync CI release cleanup
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f ks-roundtrip.state.json ]; then
+            node scripts/ci/knowledge_sync_roundtrip.mjs --cleanup-only --state ks-roundtrip.state.json --out ks-roundtrip.json
+          else
+            echo "no round-trip state; nothing to clean"
+          fi
 
       - name: Upload logs and E2E JSON
         if: always()
@@ -70,6 +87,7 @@ jobs:
           if-no-files-found: warn
           path: |
             core-e2e.json
+            ks-roundtrip*.json
             core-container.log
             ocr-docs/*.json
             ~/.georhizome/logs/*.log

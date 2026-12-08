@@ -140,6 +140,36 @@ docker exec georhizome-core pip3 install --break-system-packages \
 node "$REPO/scripts/ci/e2e_japanese.mjs" --base http://127.0.0.1:3001 --warm-requests 3 \
   --out "$OUT_DIR/core-e2e.json"
 
+# 7b. Phase 19: Knowledge Sync round trip against real GitHub releases (GITHUB_TOKEN).
+# CI-only overrides go into the INSTALLED config copy (mounted at /config), never the
+# checkout: unique per-run catalog prefix/tag, this repo, and ghs_ accepted as a PAT
+# prefix. The shipped config is restored before the compose lifecycle.
+if [ "${GR_KS_ROUNDTRIP:-}" = "1" ]; then
+  : "${GITHUB_TOKEN:?GR_KS_ROUNDTRIP=1 needs GITHUB_TOKEN}"
+  APP_CFG="$SRC/config/app_config.json"
+  cp -p "$APP_CFG" "$OUT_DIR/app_config.shipped.json"
+  python3 - "$APP_CFG" << 'PY2'
+import json, os, sys
+p = sys.argv[1]
+base = f"ks-ci-{os.environ['GITHUB_RUN_ID']}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+cfg = json.load(open(p, encoding="utf-8"))
+ks = cfg.setdefault("knowledge_sync", {})
+ks["catalog_tag_prefix"] = f"{base}-catalog-"
+ks["catalog_release_tag"] = f"{base}-catalog-0001"
+ks["repo"] = os.environ["GITHUB_REPOSITORY"]
+ks["pat_prefixes"] = sorted(set(ks.get("pat_prefixes") or ["ghp_", "github_pat_"]) | {"ghs_"})
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, ensure_ascii=False, indent=2)
+print(f"[ks-rt] CI knowledge_sync overrides: prefix={ks['catalog_tag_prefix']} repo={ks['repo']}")
+PY2
+  ks_rc=0
+  node "$REPO/scripts/ci/knowledge_sync_roundtrip.mjs" --base http://127.0.0.1:3001 \
+    --config "$APP_CFG" --out "$OUT_DIR/ks-roundtrip.json" \
+    --state "$OUT_DIR/ks-roundtrip.state.json" || ks_rc=$?
+  cp -p "$OUT_DIR/app_config.shipped.json" "$APP_CFG"
+  [ "$ks_rc" -eq 0 ] || { echo "[FAIL] knowledge sync round trip (rc=$ks_rc)" >&2; exit "$ks_rc"; }
+fi
+
 # 8. Phase 17-05: real `docker compose` lifecycle with the shipped template while host services run.
 if [ "${GR_COMPOSE_LIFECYCLE:-}" = "1" ]; then
   docker logs georhizome-core > "$OUT_DIR/core-container.log" 2>&1 || true

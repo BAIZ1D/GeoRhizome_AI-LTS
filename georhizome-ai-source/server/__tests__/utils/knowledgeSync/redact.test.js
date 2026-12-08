@@ -61,3 +61,10 @@ test("windows paths", () => {
   expect(() => assertWithin(root, "D:\\x", w)).toThrow();
   expect(() => assertWithin(root, root + "\\..\\x", w)).toThrow();
 });
+
+test("ghs_ token with . and - is masked in full (no tail leak)", () => {
+  const { redact: r } = require("../../../utils/knowledgeSync/redact");
+  const tok = "ghs_" + "a1B2".repeat(10) + ".eyJ-x_y." + "Zz9-".repeat(8);
+  expect(r(`token ${tok} end`)).toBe("token [REDACTED] end");
+  expect(r(tok)).toBe("[REDACTED]");
+});

@@ -1,4 +1,6 @@
 const PATTERNS = [
+  // ghs_ (Actions GITHUB_TOKEN) bodies may contain . and -: mask the whole token.
+  /ghs_[A-Za-z0-9_.-]{20,}/g,
   /gh[pousr]_[A-Za-z0-9]{20,}/g,
   /github_pat_[A-Za-z0-9_]{20,}/g,
   /(Authorization|authorization)\s*[:=]\s*\S+( \S+)?/g,

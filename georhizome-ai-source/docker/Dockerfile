@@ -133,6 +133,8 @@ RUN echo "Running common build flow of AnythingLLM image for all architectures"
 
 # OCR accuracy: replace the distro jpn/jpn_vert traineddata with tessdata_best
 # (pinned commit + SHA256). The distro models misread 吾輩は猫 as 吾草は獲.
+# build-arm64 ends as USER anythingllm; tessdata dir is root-owned.
+USER root
 ARG TESSDATA_BEST_COMMIT=e12c65a915945e4c28e237a9b52bc4a8f39a0cec
 RUN set -eu; TD="$(dirname "$(dpkg -L tesseract-ocr-jpn | /usr/bin/grep '/jpn.traineddata$')")"; \
     for spec in "jpn:36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79" \

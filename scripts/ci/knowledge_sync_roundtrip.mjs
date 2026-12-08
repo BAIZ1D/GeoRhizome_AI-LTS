@@ -155,6 +155,9 @@ async function runJob(path, body = {}) {
 async function snapshotWorkspace(slug, manifest) {
   const { data } = await api("GET", `/workspace/${slug}`);
   const { data: v } = await api("GET", `/system/system-vectors?slug=${encodeURIComponent(slug)}`);
+  // Greedy decoding: identical retrieved context must give the identical answer,
+  // so a sampling draw cannot decide the comparison (the grounding gate is unchanged).
+  await api("POST", `/workspace/${slug}/update`, { openAiTemp: 0 });
   const { chunks } = await streamChat(opt.base, slug, manifest.question);
   const s = {
     docTitles: docTitles(data?.workspace),

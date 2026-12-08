@@ -85,6 +85,12 @@ export function sourceTitles(chunks) {
   return [...new Set((closing?.sources || []).map((s) => s?.title).filter(Boolean))].sort();
 }
 
+/** Sorted source texts from the closing chunk (the retrieved context itself). */
+export function sourceTexts(chunks) {
+  const closing = (chunks || []).filter((c) => c && c.close === true).pop();
+  return (closing?.sources || []).map((s) => String(s?.text ?? "")).sort();
+}
+
 /** Baseline vs restored workspace: docs, vector count, grounded chat with matching sources. */
 export function compareRoundtrip(base, after, manifest) {
   const reasons = [];
@@ -102,5 +108,7 @@ export function compareRoundtrip(base, after, manifest) {
   const as = sourceTitles(after.chunks);
   if (JSON.stringify(bs) !== JSON.stringify(as) || !as.every((t) => after.docTitles.includes(t)))
     reasons.push(`sources differ: ${JSON.stringify(bs)} vs ${JSON.stringify(as)}`);
+  if (JSON.stringify(sourceTexts(base.chunks)) !== JSON.stringify(sourceTexts(after.chunks)))
+    reasons.push("source texts differ (retrieved context not identical)");
   return { ok: reasons.length === 0, reasons, grounded: g };
 }

@@ -7,13 +7,17 @@ const ksConfig = require("./config");
 const PAT_LABEL = "ks_github_pat";
 const PASS_LABEL = "ks_passphrase";
 const PAT_BODY_RE = /^[A-Za-z0-9_]{20,}$/;
+// Only ghs_ (GitHub Actions installation token) bodies may also contain . and -.
+const GHS_BODY_RE = /^[A-Za-z0-9_.-]{20,}$/;
 
 // Prefixes come from config (default ghp_/github_pat_); validated there to [a-z0-9_].
 function patValid(pat) {
   if (typeof pat !== "string") return false;
   const prefixes = ksConfig.getPatPrefixes();
   return prefixes.some(
-    (p) => pat.startsWith(p) && PAT_BODY_RE.test(pat.slice(p.length))
+    (p) =>
+      pat.startsWith(p) &&
+      (p === "ghs_" ? GHS_BODY_RE : PAT_BODY_RE).test(pat.slice(p.length))
   );
 }
 

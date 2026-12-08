@@ -117,6 +117,29 @@ describe("secrets", () => {
       spy.mockRestore();
     }
   });
+  test("ghs_ body may contain . and -; ghp_/github_pat_ may not", async () => {
+    const cfg = require("../../utils/knowledgeSync/config");
+    const spy = jest
+      .spyOn(cfg, "getPatPrefixes")
+      .mockReturnValue(["ghp_", "github_pat_", "ghs_"]);
+    try {
+      const ghs = "ghs_" + "a1B2".repeat(10) + ".eyJ-x_y." + "Zz9-".repeat(8);
+      await secrets.setPat(ghs);
+      expect(await secrets.getPat()).toBe(ghs);
+      for (const bad of [
+        "ghp_" + "a".repeat(30) + ".b",
+        "ghp_" + "a".repeat(30) + "-b",
+        "github_pat_" + "a".repeat(30) + ".b",
+        "ghs_" + "a".repeat(30) + " b",
+        "ghs_" + "a".repeat(30) + "/b",
+      ])
+        await expect(secrets.setPat(bad)).rejects.toMatchObject({
+          code: "KS_E_PAT_INVALID",
+        });
+    } finally {
+      spy.mockRestore();
+    }
+  });
   test("undecryptable -> not configured", async () => {
     mockStore.set("ks_github_pat", {
       label: "ks_github_pat",

@@ -127,12 +127,23 @@ if ($env:GR_LOCAL_SOURCE -and (Test-Path $env:GR_LOCAL_SOURCE)) {
 } else {
     Get-Source $SourceDir
 }
+# The updater follows the same source (a branch install keeps updating from that branch).
+if ($env:GR_UPDATE_ZIP_URL) { [System.IO.File]::WriteAllText("$INSTALL_DIR\source_url", $env:GR_UPDATE_ZIP_URL) } else { Remove-Item "$INSTALL_DIR\source_url" -Force -ErrorAction SilentlyContinue }
 if (Test-Path "$SourceDir\models") { Remove-Item "$SourceDir\models" -Recurse -Force }
 New-Item -ItemType Junction -Path "$SourceDir\models" -Target $ModelsDir | Out-Null
 
 # 6. Compose file (model preferences live in server\.env, which the Model Hub updates)
 # Single shipped template (restart "no": the container runs only while the launcher runs, D-01).
 Copy-Item -Path "$SourceDir\installers\georhizome-compose.yml" -Destination "$INSTALL_DIR\docker-compose.yml" -Force
+# GR_IMAGE_TAG: test seam (e.g. ci-windows-e2e, built by docker-build.yml from that branch).
+# Compose auto-loads docker-compose.override.yml; unset = shipped template's :latest.
+if ($env:GR_IMAGE_TAG) {
+    $Img = "ghcr.io/baiz1d/georhizome_ai-lts:$($env:GR_IMAGE_TAG)"
+    $Override = "services:`n  georhizome-core:`n    image: $Img`n"
+    [System.IO.File]::WriteAllText("$INSTALL_DIR\docker-compose.override.yml", $Override)
+} else {
+    Remove-Item "$INSTALL_DIR\docker-compose.override.yml" -Force -ErrorAction SilentlyContinue
+}
 
 # 7. Python runtime (torch==2.5.1 ships wheels for Python <=3.12; PyMuPDF/pymupdf4llm 2.2 need >=3.11)
 Write-Host "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / CPU)..." -ForegroundColor Cyan
@@ -279,7 +290,7 @@ try {
     Write-Host "[INFO] ネイティブAIエンジンのアップデートを確認しています..."
     $Zip = "$GR\repo.zip"; $Tmp = "$GR\temp_extract"
     # GR_UPDATE_ZIP_URL: CI-only seam (URL or local path); unset for users = public main zipball.
-    $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
+    $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } elseif (Test-Path "$GR\source_url") { ([System.IO.File]::ReadAllText("$GR\source_url")).Trim() } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
     if ($ZipUrl -match '^https?://') { Invoke-RestMethod -Uri $ZipUrl -OutFile $Zip } else { Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force }
     if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
     Expand-Archive -Path $Zip -DestinationPath $Tmp -Force

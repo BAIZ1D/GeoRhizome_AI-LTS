@@ -59,6 +59,8 @@ const {
   PW,
   testConfig,
   buildArchive,
+  warmNative,
+  WARM_TIMEOUT_MS,
 } = require("../../../__testhelpers__/ksfixture");
 const preview = require("../../../utils/knowledgeSync/preview");
 const { confirmImport } = require("../../../utils/knowledgeSync/importer");
@@ -110,6 +112,11 @@ const dirs = () =>
       ? fs.readdirSync(paths.documentsRoot())
       : [],
   ]);
+
+beforeAll(() => {
+  mockWsList = [W1()];
+  return warmNative(config);
+}, WARM_TIMEOUT_MS);
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ks-imp-"));

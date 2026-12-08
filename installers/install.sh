@@ -46,8 +46,15 @@ echo "[STEP] インストールディレクトリを構成しています... ($I
 
 # 5. Download the source (services, config, installers)
 echo "[STEP] ソースコードをダウンロードしています..."
-curl -fsSL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main \
-    | tar -xz -C "$SOURCE_DIR" --strip-components=1
+# GR_SOURCE_URL: dev/test seam (tarball URL or local .tar.gz); unset = public main tarball.
+SRC_URL="${GR_SOURCE_URL:-https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main}"
+if [ -f "$SRC_URL" ]; then
+    tar -xzf "$SRC_URL" -C "$SOURCE_DIR" --strip-components=1
+else
+    curl -fsSL "$SRC_URL" | tar -xz -C "$SOURCE_DIR" --strip-components=1
+fi
+# The updater follows the same source (branch installs keep updating from that branch).
+if [ -n "${GR_SOURCE_URL:-}" ]; then echo "$SRC_URL" > "$INSTALL_DIR/source_url"; else rm -f "$INSTALL_DIR/source_url"; fi
 rm -rf "$SOURCE_DIR/models"
 ln -s "$MODELS_DIR" "$SOURCE_DIR/models"
 
@@ -151,8 +158,12 @@ echo "------------------------------------------------------------"
 echo "[INFO] GeoRhizome AI のアップデートを確認しています..."
 cd "$GR"
 echo "[INFO] ネイティブAIエンジンのアップデートを確認しています..."
-curl -fsSL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main \
-    | tar -xz -C "$GR/source" --strip-components=1
+SRC_URL="$(cat "$GR/source_url" 2>/dev/null || echo https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main)"
+if [ -f "$SRC_URL" ]; then
+    tar -xzf "$SRC_URL" -C "$GR/source" --strip-components=1
+else
+    curl -fsSL "$SRC_URL" | tar -xz -C "$GR/source" --strip-components=1
+fi
 # Refresh the compose file from the shipped template (restart "no", D-01) before pulling.
 cp "$GR/source/installers/georhizome-compose.yml" "$GR/docker-compose.yml"
 docker compose pull

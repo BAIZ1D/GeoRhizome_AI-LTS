@@ -80,3 +80,19 @@ def test_compose_refresh_sh():
 def test_install_sh_syntax():
     r = subprocess.run(["bash", "-n", os.path.join(INST, "install.sh")], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+MAIN_TARBALL = "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main"
+
+
+def test_source_url_override_defaults_to_main():
+    # GR_SOURCE_URL: dev/test seam (tarball URL or local .tar.gz); unset = public main tarball.
+    assert f'SRC_URL="${{GR_SOURCE_URL:-{MAIN_TARBALL}}}"' in SH
+    assert '"$INSTALL_DIR/source_url"' in SH
+
+
+def test_updater_follows_recorded_source():
+    upd = _updater(SH)
+    assert '"$GR/source_url"' in upd
+    assert MAIN_TARBALL in upd
+    assert "tarball/main \\" not in upd

@@ -37,6 +37,8 @@ const {
   PW,
   testConfig,
   buildArchive,
+  warmNative,
+  WARM_TIMEOUT_MS,
 } = require("../../../__testhelpers__/ksfixture");
 const preview = require("../../../utils/knowledgeSync/preview");
 const { confirmImport } = require("../../../utils/knowledgeSync/importer");
@@ -46,6 +48,8 @@ const paths = require("../../../utils/knowledgeSync/paths");
 const config = testConfig();
 const OLD_ENV = { ...process.env };
 let root;
+
+beforeAll(() => warmNative(config), WARM_TIMEOUT_MS);
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ks-cit-"));

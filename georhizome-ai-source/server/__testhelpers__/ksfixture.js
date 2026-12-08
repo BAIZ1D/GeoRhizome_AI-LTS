@@ -68,4 +68,25 @@ async function buildArchive(root, config) {
   return path.basename(res.archivePath);
 }
 
-module.exports = { PW, testConfig, buildArchive };
+/**
+ * One-time cold start (native @lancedb/lancedb load, first connect, exporter
+ * + crypto module graph) for a beforeAll with its own budget, so the first
+ * test/hook of a suite is not charged for it under parallel workers.
+ */
+async function warmNative(config) {
+  const os = require("os");
+  const env = { ...process.env };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ks-warm-"));
+  try {
+    await buildArchive(dir, config);
+  } finally {
+    process.env = env;
+    require("./memdb").reset();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Budget for warmNative in beforeAll (ms). */
+const WARM_TIMEOUT_MS = 60000;
+
+module.exports = { PW, testConfig, buildArchive, warmNative, WARM_TIMEOUT_MS };

@@ -61,6 +61,13 @@ ln -s "$MODELS_DIR" "$SOURCE_DIR/models"
 # 6. Compose file (model preferences live in server/.env, which the Model Hub updates)
 # Single shipped template (restart "no": the container runs only while the launcher runs, D-01).
 cp "$SOURCE_DIR/installers/georhizome-compose.yml" "$INSTALL_DIR/docker-compose.yml"
+# GR_IMAGE_TAG: dev/test seam (e.g. mac-installer-parity, built by docker-build.yml from that branch).
+# Compose auto-loads docker-compose.override.yml; unset = shipped template's :latest.
+if [ -n "${GR_IMAGE_TAG:-}" ]; then
+    printf 'services:\n  georhizome-core:\n    image: %s\n' "ghcr.io/baiz1d/georhizome_ai-lts:${GR_IMAGE_TAG}" > "$INSTALL_DIR/docker-compose.override.yml"
+else
+    rm -f "$INSTALL_DIR/docker-compose.override.yml"
+fi
 
 # 7. Python runtime (torch==2.5.1 ships wheels for Python 3.10-3.12 only)
 echo "[STEP] AI推論エンジンのネイティブ環境を構築中 (Python / Metal API)..."

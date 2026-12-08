@@ -96,3 +96,17 @@ def test_updater_follows_recorded_source():
     assert '"$GR/source_url"' in upd
     assert MAIN_TARBALL in upd
     assert "tarball/main \\" not in upd
+
+
+def test_image_tag_override_writes_compose_override():
+    # GR_IMAGE_TAG: dev/test seam; compose auto-loads docker-compose.override.yml, template stays :latest.
+    assert '"$INSTALL_DIR/docker-compose.override.yml"' in SH
+    assert "ghcr.io/baiz1d/georhizome_ai-lts:${GR_IMAGE_TAG}" in SH
+    assert 'rm -f "$INSTALL_DIR/docker-compose.override.yml"' in SH
+
+
+def test_build_workflow_publishes_branch_tag():
+    wf = open(os.path.join(REPO, ".github", "workflows", "docker-build.yml"), encoding="utf-8").read()
+    assert "mac/installer-parity" in wf
+    assert "type=ref,event=branch" in wf
+    assert "value=latest,enable={{is_default_branch}}" in wf

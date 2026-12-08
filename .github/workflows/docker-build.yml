@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - mac/installer-parity
   workflow_dispatch:
 
 env:
@@ -41,6 +42,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
             type=sha
 
       - name: Build and push Docker image

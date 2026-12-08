@@ -99,7 +99,7 @@ test("docTitles / sourceTitles extract sorted titles", () => {
 const manifest = { expectKeyword: "猫", minJaRatio: 0.4, minSources: 1 };
 const goodChunks = [
   { textResponse: "語り手は猫です。" },
-  { close: true, sources: [{ title: "ja_scan.pdf" }] },
+  { close: true, sources: [{ title: "ja_scan.pdf", text: "吾輩は猫である。" }] },
 ];
 const state = (o = {}) => ({
   docTitles: ["ja_scan.pdf"],
@@ -133,4 +133,14 @@ test("compareRoundtrip: each divergence is a named failure", () => {
 test("compareRoundtrip: an empty baseline can never pass", () => {
   const empty = state({ docTitles: [], vectorCount: 0 });
   assert.equal(compareRoundtrip(empty, empty, manifest).ok, false);
+});
+
+test("compareRoundtrip: same titles but different source text fails", () => {
+  const other = [
+    { textResponse: "語り手は猫です。" },
+    { close: true, sources: [{ title: "ja_scan.pdf", text: "別の本文" }] },
+  ];
+  const r = compareRoundtrip(state(), state({ chunks: other }), manifest);
+  assert.equal(r.ok, false);
+  assert.ok(r.reasons.some((x) => /source texts differ/.test(x)));
 });

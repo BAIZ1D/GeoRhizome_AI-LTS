@@ -2,11 +2,20 @@ const { SystemSettings } = require("../../models/systemSettings");
 const { EncryptionManager } = require("../EncryptionManager");
 const { KnowledgeSyncError } = require("./errors");
 const { registerSecret, safeLog } = require("./redact");
-const { getKnowledgeSyncConfig } = require("./config");
+const ksConfig = require("./config");
 
 const PAT_LABEL = "ks_github_pat";
 const PASS_LABEL = "ks_passphrase";
-const PAT_RE = /^(ghp_|github_pat_)[A-Za-z0-9_]{20,}$/;
+const PAT_BODY_RE = /^[A-Za-z0-9_]{20,}$/;
+
+// Prefixes come from config (default ghp_/github_pat_); validated there to [a-z0-9_].
+function patValid(pat) {
+  if (typeof pat !== "string") return false;
+  const prefixes = ksConfig.getPatPrefixes();
+  return prefixes.some(
+    (p) => pat.startsWith(p) && PAT_BODY_RE.test(pat.slice(p.length))
+  );
+}
 
 let _mgr = null;
 const mgr = () => (_mgr ||= new EncryptionManager());
@@ -33,8 +42,7 @@ async function writeSecret(label, value) {
 }
 
 async function setPat(pat) {
-  if (typeof pat !== "string" || !PAT_RE.test(pat))
-    throw new KnowledgeSyncError("KS_E_PAT_INVALID");
+  if (!patValid(pat)) throw new KnowledgeSyncError("KS_E_PAT_INVALID");
   await writeSecret(PAT_LABEL, pat);
 }
 const clearPat = async () => {
@@ -49,7 +57,7 @@ async function patStatus() {
 }
 
 async function setPassphrase(p) {
-  const min = getKnowledgeSyncConfig().passphrase_min_length;
+  const min = ksConfig.getKnowledgeSyncConfig().passphrase_min_length;
   if (typeof p !== "string" || p.length < min)
     throw new KnowledgeSyncError("KS_E_PASSPHRASE_TOO_SHORT");
   await writeSecret(PASS_LABEL, p);

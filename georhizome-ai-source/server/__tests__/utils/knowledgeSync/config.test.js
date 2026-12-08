@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const {
   getKnowledgeSyncConfig,
+  getPatPrefixes,
   DEFAULTS,
 } = require("../../../utils/knowledgeSync/config");
 
@@ -104,5 +105,26 @@ test("import_batch_size default, override, invalid fallback", () => {
       }),
     });
     expect(x.import_batch_size).toBe(500);
+  }
+});
+
+test("pat_prefixes: default ghp_/github_pat_, override, invalid fallback", () => {
+  const d = getPatPrefixes({ configPath: write("p1.json", {}) });
+  expect(d).toEqual(["ghp_", "github_pat_"]);
+  expect(
+    JSON.stringify(getKnowledgeSyncConfig({ configPath: write("p0.json", {}) }))
+  ).not.toMatch(/ghp_|github_pat_/);
+  expect(DEFAULTS.pat_prefixes).toEqual(["ghp_", "github_pat_"]);
+  const o = getPatPrefixes({
+    configPath: write("p2.json", {
+      knowledge_sync: { pat_prefixes: ["ghp_", "github_pat_", "ghs_"] },
+    }),
+  });
+  expect(o).toEqual(["ghp_", "github_pat_", "ghs_"]);
+  for (const bad of [[], "ghs_", [""], ["ghs"], ["g h_"], [1], ["x".repeat(20)]]) {
+    const x = getPatPrefixes({
+      configPath: write("p3.json", { knowledge_sync: { pat_prefixes: bad } }),
+    });
+    expect(x).toEqual(["ghp_", "github_pat_"]);
   }
 });

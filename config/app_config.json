@@ -114,6 +114,7 @@
     "lang_horizontal": "jpn",
     "lang_vertical": "jpn_vert+jpn",
     "pass_confidence_margin": 5.0,
+    "picture_text_min_native_ratio": 0.9,
     "tessdata_dirs": [
       "~/.georhizome/tessdata"
     ]

@@ -34,16 +34,62 @@ N_CTX_MIN, N_CTX_MAX = 1024, 131072
 CHAT_FORMATS_WITH_CONFIG = {"hf-tokenizer-config"}
 
 
-def resolve_chat_template(cfg: Optional[Dict[str, Any]], config_dir: Optional[str] = None) -> Optional[Dict[str, str]]:
+# Model ids containing one of these (case-insensitive) get the forced-thinking
+# template; override with llm.reasoning.models in app_config.json.
+FALLBACK_THINKING_MODELS = ("qwen3",)
+
+
+def active_generative_ids(config_dir: Optional[str] = None) -> List[str]:
+    """model_id/name of the generative entry in active_models.json ([] if none)."""
+    am = read_json(os.path.join(config_dir or get_config_dir(), "active_models.json")) or {}
+    gen = am.get("generative") or {}
+    return [str(v) for v in (gen.get("model_id"), gen.get("name")) if v]
+
+
+def reasoning_applies(cfg: Optional[Dict[str, Any]], model_ids: Optional[List[str]]) -> bool:
+    """True when the served LLM is a thinking model (llm.reasoning.models patterns).
+
+    The shipped default GGUF is named only by its shard file, so an id whose
+    basename equals llm.filename also counts as llm.repo_id. No ids -> the
+    configured default (llm.model_name, llm.repo_id).
+    """
+    llm = (cfg or {}).get("llm") or {}
+    pats = (llm.get("reasoning") or {}).get("models")
+    if not isinstance(pats, list) or not pats:
+        pats = list(FALLBACK_THINKING_MODELS)
+    ids = [str(i) for i in (model_ids or []) if i]
+    if not ids:
+        ids = [str(v) for v in (llm.get("model_name"), llm.get("repo_id")) if v]
+    if not ids:
+        return True  # nothing configured: keep the Qwen3 default
+    default_file = os.path.basename(str(llm.get("filename") or ""))
+    if default_file and any(os.path.basename(i) == default_file for i in ids) and llm.get("repo_id"):
+        ids.append(str(llm["repo_id"]))
+    low = [i.lower() for i in ids]
+    return any(str(p).lower() in i for p in pats if p for i in low)
+
+
+def resolve_chat_template(
+    cfg: Optional[Dict[str, Any]],
+    config_dir: Optional[str] = None,
+    model_ids: Optional[List[str]] = None,
+) -> Optional[Dict[str, str]]:
     """llm.chat_template -> {"chat_format", "path"} (absolute) or None.
 
     Qwen3 thinking cannot be enabled through llama-cpp-python 0.3.19's GGUF
     template (no enable_thinking kwarg), so the launchers pass a tokenizer_config
     whose generation prompt opens the assistant turn with "<think>\n". Missing
     or invalid config -> None (server falls back to the GGUF template, logged).
+    Only thinking models (``reasoning_applies``) get it: Qwen2.5 and others
+    echo a stray </think> under the Qwen3 template. ``model_ids`` defaults to
+    the active_models.json generative entry.
     """
     ct = ((cfg or {}).get("llm") or {}).get("chat_template")
     if not isinstance(ct, dict) or ct.get("enabled") is False:
+        return None
+    ids = active_generative_ids(config_dir) if model_ids is None else model_ids
+    if not reasoning_applies(cfg, ids):
+        log.info("llm.chat_template skipped: %s is not a thinking model; using the GGUF template", ids)
         return None
     fmt = ct.get("chat_format")
     rel = ct.get("hf_tokenizer_config")

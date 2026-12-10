@@ -153,8 +153,13 @@ def token_budget(profile: Dict[str, Any]) -> Dict[str, int]:
     return {"GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT": int(limit), "GENERIC_OPEN_AI_MAX_TOKENS": int(profile["max_tokens"])}
 
 
-def cmd_llm_args(degrade: bool = False) -> int:
-    print(ram_profile.cli_join(ram_profile.llm_cli_args(current_profile(), degrade=degrade)))
+def cmd_llm_args(degrade: bool = False, config_dir: str = CONFIG_DIR) -> int:
+    profile = current_profile(config_dir)
+    # Template follows the GGUF the launcher will actually serve (llm-path).
+    ids = ram_profile.active_generative_ids(config_dir) + [resolve_llm_file(config_dir)]
+    profile["chat_template"] = ram_profile.resolve_chat_template(
+        _json(os.path.join(config_dir, "app_config.json")), config_dir, ids)
+    print(ram_profile.cli_join(ram_profile.llm_cli_args(profile, degrade=degrade)))
     return 0
 
 

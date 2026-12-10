@@ -79,6 +79,32 @@ def test_chat_template_missing_or_disabled(cfg, tmp_path):
     assert rp.llm_cli_args(p) == ["--n_ctx", "16384", "--logits_all", "False"]
 
 
+def test_thinking_template_only_for_thinking_models(cfg):
+    """Qwen2.5 under the Qwen3 template echoed a stray </think> (mac UAT 12-10)."""
+    tpl = rp.resolve_chat_template(cfg, REPO_CONFIG, ["Q8_0-00001-of-00002.gguf"])
+    assert tpl and tpl["path"].endswith("qwen3_thinking.tokenizer_config.json")
+    assert rp.resolve_chat_template(cfg, REPO_CONFIG, ["webbigdata/Qwen3-0.6B_WBD"])
+    for ids in (["dahara1/Qwen2.5-1.5B-Instruct-gguf-japanese-imatrix-128K", "Qwen2.5-1.5B-Instruct-Q3_K_M.gguf"],
+                ["tokyotech-llm/Llama-3.1-Swallow-8B-Instruct-v0.5"]):
+        assert rp.resolve_chat_template(cfg, REPO_CONFIG, ids) is None
+        assert not rp.reasoning_applies(cfg, ids)
+    c = copy.deepcopy(cfg)
+    c["llm"]["reasoning"]["models"] = ["swallow"]
+    assert rp.reasoning_applies(c, ["tokyotech-llm/Llama-3.1-Swallow-8B-Instruct-v0.5"])
+    assert rp.reasoning_applies({"llm": {}}, [])  # nothing configured keeps the default
+
+
+def test_chat_template_follows_active_models(cfg, tmp_path):
+    import shutil
+    shutil.copytree(os.path.join(REPO_CONFIG, "chat_templates"), tmp_path / "chat_templates")
+    (tmp_path / "active_models.json").write_text(json.dumps(
+        {"generative": {"model_id": "dahara1/Qwen2.5-1.5B-Instruct-gguf-japanese-imatrix-128K"}}))
+    assert rp.resolve_chat_template(cfg, str(tmp_path)) is None
+    (tmp_path / "active_models.json").write_text(json.dumps(
+        {"generative": {"model_id": "Q8_0-00001-of-00002.gguf"}}))
+    assert rp.resolve_chat_template(cfg, str(tmp_path)) is not None
+
+
 def test_thinking_template_opens_think():
     """Rendered with the same jinja2 settings llama-cpp-python 0.3.19 uses (hf-tokenizer-config)."""
     jinja2 = pytest.importorskip("jinja2")

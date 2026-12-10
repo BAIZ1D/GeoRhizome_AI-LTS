@@ -21,3 +21,9 @@ georhizome-ai-source/server/storage/comkey
 
 # Runtime: which GGUF :8003 serves and whether it thinks (launcher / Model Hub)
 config/llm_runtime.json
+
+# vision spike (phase 21): plaintext pages never tracked; only ci-artifacts/vision/*.enc + *.sha256
+*.pdf
+*.pdf.progress
+ci-artifacts/plain/
+scripts/eval/vision/eval-data/

@@ -110,3 +110,13 @@ def test_build_workflow_publishes_branch_tag():
     assert "mac/installer-parity" in wf
     assert "type=ref,event=branch" in wf
     assert "value=latest,enable={{is_default_branch}}" in wf
+
+
+def test_downloads_cannot_hang():
+    # A stalled transfer must abort and retry instead of blocking the install forever.
+    flags = ("--connect-timeout", "--speed-limit", "--speed-time", "--retry 3", "--retry-all-errors")
+    for text in (SH, _updater(SH)):
+        for line in (l for l in text.splitlines() if re.search(r"\bcurl\b", l)):
+            assert all(f in line for f in flags), line
+    assert re.search(r'"\$\{CURL_DL\[@\]\}" -o "\$TD_DEST"', SH)
+    assert not re.search(r"curl[^\n|]*\|\s*tar", SH)

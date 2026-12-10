@@ -5,6 +5,8 @@
 set -eo pipefail
 
 fail() { echo "[ERROR] $*" >&2; exit 1; }
+# Downloads never hang: abort a stalled transfer (<1 KB/s for 60 s), retry 3 times.
+CURL_DL=(curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors)
 trap 'echo "[ERROR] インストールが失敗しました (line $LINENO)。上記のエラー出力を確認してください。" >&2' ERR
 
 echo "============================================================"
@@ -51,7 +53,9 @@ SRC_URL="${GR_SOURCE_URL:-https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/
 if [ -f "$SRC_URL" ]; then
     tar -xzf "$SRC_URL" -C "$SOURCE_DIR" --strip-components=1
 else
-    curl -fsSL "$SRC_URL" | tar -xz -C "$SOURCE_DIR" --strip-components=1
+    "${CURL_DL[@]}" -o "$INSTALL_DIR/source.tar.gz" "$SRC_URL" || fail "ソースコードのダウンロードに失敗しました。"
+    tar -xzf "$INSTALL_DIR/source.tar.gz" -C "$SOURCE_DIR" --strip-components=1
+    rm -f "$INSTALL_DIR/source.tar.gz"
 fi
 # The updater follows the same source (branch installs keep updating from that branch).
 if [ -n "${GR_SOURCE_URL:-}" ]; then echo "$SRC_URL" > "$INSTALL_DIR/source_url"; else rm -f "$INSTALL_DIR/source_url"; fi
@@ -127,7 +131,7 @@ for TD_NAME in jpn.traineddata jpn_vert.traineddata; do
     TD_DEST="$TESSDATA_DIR/$TD_NAME"
     TD_SHA="$(tessdata_sha "$TD_NAME")"
     if ! sha_ok "$TD_DEST" "$TD_SHA"; then
-        curl -fsSL -o "$TD_DEST" "$TESSDATA_BASE/$TD_NAME" || { rm -f "$TD_DEST"; fail "$TD_NAME のダウンロードに失敗しました。"; }
+        "${CURL_DL[@]}" -o "$TD_DEST" "$TESSDATA_BASE/$TD_NAME" || { rm -f "$TD_DEST"; fail "$TD_NAME のダウンロードに失敗しました。"; }
         if ! sha_ok "$TD_DEST" "$TD_SHA"; then
             rm -f "$TD_DEST"
             fail "$TD_NAME の SHA256 が一致しません。"
@@ -169,7 +173,9 @@ SRC_URL="$(cat "$GR/source_url" 2>/dev/null || echo https://api.github.com/repos
 if [ -f "$SRC_URL" ]; then
     tar -xzf "$SRC_URL" -C "$GR/source" --strip-components=1
 else
-    curl -fsSL "$SRC_URL" | tar -xz -C "$GR/source" --strip-components=1
+    curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors -o "$GR/source.tar.gz" "$SRC_URL"
+    tar -xzf "$GR/source.tar.gz" -C "$GR/source" --strip-components=1
+    rm -f "$GR/source.tar.gz"
 fi
 # Refresh the compose file from the shipped template (restart "no", D-01) before pulling.
 cp "$GR/source/installers/georhizome-compose.yml" "$GR/docker-compose.yml"

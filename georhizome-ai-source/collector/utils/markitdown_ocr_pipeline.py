@@ -39,6 +39,7 @@ def load_ocr_config():
         "lang_horizontal": "jpn",
         "lang_vertical": "jpn_vert+jpn",
         "pass_confidence_margin": 5.0,
+        "picture_text_min_native_ratio": 0.9,
         "tessdata_dirs": []
     }
     
@@ -80,6 +81,71 @@ def clean_text(text: str) -> str:
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     cleaned = collapse_cjk_spacing(cleaned)
     return cleaned.strip()
+
+PICTURE_BLOCK = re.compile(r"<!-- Start of picture text -->([\s\S]*?)<!-- End of picture text -->")
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+
+
+def _cjk_bigrams(text: str) -> List[str]:
+    chars = _CJK.findall(unicodedata.normalize("NFKC", text))
+    return [a + b for a, b in zip(chars, chars[1:])]
+
+
+def native_ratio(block: str, native_text: str) -> float:
+    """Share of the block's CJK bigrams found in the page's native text layer."""
+    grams = _cjk_bigrams(block)
+    if not grams:
+        return 0.0
+    native = set(_cjk_bigrams(native_text))
+    return sum(g in native for g in grams) / len(grams)
+
+
+def figure_text(page: Any, min_area_ratio: float = 0.05) -> str:
+    """Native text of the page's figures, one text box per line, in content
+    order. Figures = vector drawing clusters (flowcharts are lines + boxes,
+    not images) covering at least ``min_area_ratio`` of the page."""
+    try:
+        page_area = abs(page.rect)
+        rects = [r for r in page.cluster_drawings() if page_area and abs(r) / page_area >= min_area_ratio]
+        if not rects:
+            return ""
+        lines = []
+        for b in page.get_text("blocks"):
+            if len(b) > 6 and b[6] != 0:  # image block
+                continue
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            if any(r.x0 <= cx <= r.x1 and r.y0 <= cy <= r.y1 for r in rects):
+                t = re.sub(r"\s*\n\s*", "", b[4]).strip()
+                if t:
+                    lines.append(t)
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def keep_native_picture_text(md: str, native_text: str, min_ratio: float, fig_text: str = "") -> str:
+    """pymupdf4llm wraps text inside figures (flowcharts, vector diagrams) in
+    "picture text" markers. When that text comes from the PDF's own text layer
+    it is exact and must be kept (dropping it sent page 14 of the soil guideline
+    to Tesseract, which garbled the flowchart). pymupdf4llm reads it row by row
+    across columns, so ``fig_text`` (one line per text box) replaces it when
+    available. Blocks not backed by the text layer (OCR of raster images) are
+    left for clean_text to drop."""
+    used = False
+
+    def repl(m: "re.Match[str]") -> str:
+        nonlocal used
+        body = m.group(1)
+        if native_ratio(body, native_text) < min_ratio:
+            return m.group(0)
+        if fig_text:
+            if used:
+                return ""
+            used = True
+            return "\n" + fig_text + "\n"
+        return "\n" + re.sub(r"<br\s*/?>", "\n", body).strip() + "\n"
+    return PICTURE_BLOCK.sub(repl, md or "")
+
 
 def format_vertical_to_horizontal(text: str) -> str:
     """
@@ -249,6 +315,14 @@ def process_pdf(pdf_path: str) -> str:
             page_md = ""
         finally:
             sys.stdout = old_stdout
+
+        try:
+            native_text = page.get_text()
+        except Exception:
+            native_text = ""
+        if PICTURE_BLOCK.search(page_md or ""):
+            page_md = keep_native_picture_text(
+                page_md, native_text, float(cfg.get("picture_text_min_native_ratio", 0.9)), figure_text(page))
 
         # Check if page text is heavily garbled with (cid:xxxx) or contains minimal Japanese text
         cid_count = len(CID_PATTERN.findall(page_md))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PS1 = open(os.path.join(REPO, "installers", "install.ps1"), encoding="utf-8").read()
@@ -34,3 +35,14 @@ def test_build_workflow_publishes_windows_branch_tag():
     assert "ci/windows-e2e" in WF
     assert "type=ref,event=branch" in WF
     assert "value=latest,enable={{is_default_branch}}" in WF
+
+
+def test_windows_downloads_are_time_boxed_and_retried():
+    # A stalled download must abort and retry instead of blocking the install forever.
+    ps1 = PS1
+    assert "function Save-Download" in ps1
+    for line in (l for l in ps1.splitlines() if re.search(r"Invoke-(WebRequest|RestMethod)", l)):
+        assert "-TimeoutSec" in line, line
+    assert "Save-Download $TesseractExeUrl $TessInstaller" in ps1
+    assert 'Save-Download "$TessdataBase/$Name" $Dest' in ps1
+    assert "Save-Download $ZipUrl $Zip" in ps1

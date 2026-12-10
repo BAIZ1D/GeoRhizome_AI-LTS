@@ -56,6 +56,21 @@ function Invoke-Native([string]$Step, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { Fail "$Step (exit code $LASTEXITCODE)" }
 }
 
+# Downloads never hang: each attempt is time-boxed (a stalled read also aborts), 3 retries.
+function Save-Download([string]$Uri, [string]$OutFile) {
+    for ($Try = 1; $Try -le 3; $Try++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing -TimeoutSec 900
+            return
+        } catch {
+            Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+            if ($Try -eq 3) { Fail "ダウンロードに失敗しました: $Uri ($($_.Exception.Message))" }
+            Write-Host "[WARN] ダウンロードを再試行します ($Try/3): $Uri"
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+
 function Get-Source([string]$Destination) {
     $Zip = "$INSTALL_DIR\repo.zip"
     $Tmp = "$INSTALL_DIR\temp_extract"
@@ -63,7 +78,7 @@ function Get-Source([string]$Destination) {
         # GR_UPDATE_ZIP_URL: CI-only seam (URL or local path); unset for users = public main zipball.
         $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
         if ($ZipUrl -match '^https?://') {
-            Invoke-RestMethod -Uri $ZipUrl -OutFile $Zip
+            Save-Download $ZipUrl $Zip
         } else {
             Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force
         }
@@ -220,7 +235,7 @@ if (Test-Path "$UserTessDir\tesseract.exe") {
     $TessDir = "$env:ProgramFiles\Tesseract-OCR"
 } else {
     $TessInstaller = "$INSTALL_DIR\tesseract-setup.exe"
-    Invoke-WebRequest -Uri $TesseractExeUrl -OutFile $TessInstaller -UseBasicParsing
+    Save-Download $TesseractExeUrl $TessInstaller
     if (-not (Test-FileSha256 $TessInstaller $TesseractExeSha256)) {
         Remove-Item $TessInstaller -Force
         Fail "Tesseract インストーラの SHA256 が一致しません。"
@@ -238,7 +253,7 @@ New-Item -ItemType Directory -Force -Path $TessdataDir | Out-Null
 foreach ($Name in $TessdataSha256.Keys) {
     $Dest = "$TessdataDir\$Name"
     if (-not ((Test-Path $Dest) -and (Test-FileSha256 $Dest $TessdataSha256[$Name]))) {
-        Invoke-WebRequest -Uri "$TessdataBase/$Name" -OutFile $Dest -UseBasicParsing
+        Save-Download "$TessdataBase/$Name" $Dest
         if (-not (Test-FileSha256 $Dest $TessdataSha256[$Name])) {
             Remove-Item $Dest -Force
             Fail "$Name の SHA256 が一致しません。"
@@ -291,7 +306,7 @@ try {
     $Zip = "$GR\repo.zip"; $Tmp = "$GR\temp_extract"
     # GR_UPDATE_ZIP_URL: CI-only seam (URL or local path); unset for users = public main zipball.
     $ZipUrl = if ($env:GR_UPDATE_ZIP_URL) { $env:GR_UPDATE_ZIP_URL } elseif (Test-Path "$GR\source_url") { ([System.IO.File]::ReadAllText("$GR\source_url")).Trim() } else { "https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/zipball/main" }
-    if ($ZipUrl -match '^https?://') { Invoke-RestMethod -Uri $ZipUrl -OutFile $Zip } else { Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force }
+    if ($ZipUrl -match '^https?://') { for ($Try = 1; $Try -le 3; $Try++) { try { Invoke-WebRequest -Uri $ZipUrl -OutFile $Zip -UseBasicParsing -TimeoutSec 900; break } catch { Remove-Item $Zip -Force -ErrorAction SilentlyContinue; if ($Try -eq 3) { throw }; Start-Sleep -Seconds 5 } } } else { Copy-Item -Path (([Uri]$ZipUrl).LocalPath) -Destination $Zip -Force }
     if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
     Expand-Archive -Path $Zip -DestinationPath $Tmp -Force
     $Extracted = Get-ChildItem $Tmp | Select-Object -First 1

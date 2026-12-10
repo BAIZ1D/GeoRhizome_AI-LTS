@@ -19,7 +19,23 @@ function resolveConfigPath() {
   return path.resolve(__dirname, "../../../../config/app_config.json");
 }
 
-// Mirrors services/core/ram_profile.py FALLBACK_THINKING_MODELS.
+/**
+ * thinking flag the launcher / Model Hub wrote to llm_runtime.json from the
+ * served GGUF's own chat template (ram_profile.record_llm_runtime).
+ * @returns {boolean|null}
+ */
+function recordedThinking(configPath) {
+  try {
+    const p = path.join(path.dirname(configPath), "llm_runtime.json");
+    if (!fs.existsSync(p)) return null;
+    const v = JSON.parse(fs.readFileSync(p, "utf-8"))?.thinking;
+    return typeof v === "boolean" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// Fallback only (no llm_runtime.json): mirrors ram_profile FALLBACK_THINKING_MODELS.
 const FALLBACK_THINKING_MODELS = ["qwen3"];
 
 function activeGenerativeIds(configPath) {
@@ -76,7 +92,11 @@ function loadLlmReasoning(configPath) {
       const llm = JSON.parse(fs.readFileSync(p, "utf-8"))?.llm || {};
       cfg = llm.reasoning || {};
       template = llm.chat_template || {};
-      thinking = reasoningApplies(llm, activeGenerativeIds(p));
+      const recorded = recordedThinking(p);
+      thinking =
+        typeof recorded === "boolean"
+          ? recorded
+          : reasoningApplies(llm, activeGenerativeIds(p));
     }
   } catch {
     cfg = {};

@@ -156,12 +156,19 @@ def token_budget(profile: Dict[str, Any]) -> Dict[str, int]:
     return {"GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT": int(limit), "GENERIC_OPEN_AI_MAX_TOKENS": int(profile["max_tokens"])}
 
 
-def cmd_llm_args(degrade: bool = False, config_dir: str = CONFIG_DIR) -> int:
+def cmd_llm_args(degrade: bool = False, config_dir: str = CONFIG_DIR,
+                 models_dir: Optional[str] = None) -> int:
     profile = current_profile(config_dir)
-    # Template follows the GGUF the launcher will actually serve (llm-path).
-    ids = ram_profile.active_generative_ids(config_dir) + [resolve_llm_file(config_dir)]
-    profile["chat_template"] = ram_profile.resolve_chat_template(
-        _json(os.path.join(config_dir, "app_config.json")), config_dir, ids)
+    # Template follows the GGUF the launcher will actually serve (llm-path):
+    # its own chat template decides thinking, name patterns are the fallback.
+    cfg = _json(os.path.join(config_dir, "app_config.json"))
+    llm_file = resolve_llm_file(config_dir)
+    ids = ram_profile.active_generative_ids(config_dir) + [llm_file]
+    model_path = os.path.join(models_dir, llm_file) if models_dir else None
+    profile["chat_template"] = ram_profile.resolve_chat_template(cfg, config_dir, ids, model_path)
+    if model_path:
+        ram_profile.record_llm_runtime(
+            config_dir, model_path, ram_profile.reasoning_applies(cfg, ids, model_path))
     print(ram_profile.cli_join(ram_profile.llm_cli_args(profile, degrade=degrade)))
     return 0
 
@@ -420,7 +427,7 @@ def main(argv: Optional[list] = None) -> int:
     if a.command == "llm-path":
         return cmd_llm_path(a.models_dir)
     if a.command == "llm-args":
-        return cmd_llm_args(a.degrade)
+        return cmd_llm_args(a.degrade, models_dir=a.models_dir)
     if a.command == "write-env":
         return cmd_write_env(a.env)
     res = migrate(a.env)

@@ -18,3 +18,6 @@ georhizome-ai-source/server/storage/comkey
 # eval data (queries, labels, doc text): never commit
 .planning/phases/15-eval-8-gb-acceptance/eval-data/
 **/eval-data/
+
+# Runtime: which GGUF :8003 serves and whether it thinks (launcher / Model Hub)
+config/llm_runtime.json

@@ -15,7 +15,8 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.config_io import get_config_dir, read_json, read_yaml  # noqa: E402
+from core.config_io import atomic_write_json, get_config_dir, read_json, read_yaml  # noqa: E402
+from core.gguf_meta import supports_thinking  # noqa: E402
 from core.platform_compat import IS_APPLE_SILICON, IS_WINDOWS  # noqa: E402
 
 log = logging.getLogger("ram_profile")
@@ -34,25 +35,55 @@ N_CTX_MIN, N_CTX_MAX = 1024, 131072
 CHAT_FORMATS_WITH_CONFIG = {"hf-tokenizer-config"}
 
 
-# Model ids containing one of these (case-insensitive) get the forced-thinking
-# template; override with llm.reasoning.models in app_config.json.
+# Fallback only, when the GGUF's own chat template cannot be read: model ids
+# containing one of these (case-insensitive) count as thinking models;
+# override with llm.reasoning.models in app_config.json.
 FALLBACK_THINKING_MODELS = ("qwen3",)
+
+
+LLM_RUNTIME_FILE = "llm_runtime.json"
+
+
+def record_llm_runtime(config_dir: Optional[str], model_path: str, thinking: bool) -> None:
+    """Write which GGUF :8003 is serving and whether it thinks (read by the Node
+    server per request). Own file: active_models.json is rewritten from the
+    hub's memory, which would drop a field the launcher added."""
+    path = os.path.join(config_dir or get_config_dir(), LLM_RUNTIME_FILE)
+    try:
+        atomic_write_json(path, {"model_file": os.path.basename(model_path), "thinking": bool(thinking)})
+    except OSError as e:
+        log.warning("could not write %s: %s", path, e)
+
+
+def _active_generative(config_dir: Optional[str]) -> Dict[str, Any]:
+    am = read_json(os.path.join(config_dir or get_config_dir(), "active_models.json")) or {}
+    gen = am.get("generative")
+    return gen if isinstance(gen, dict) else {}
 
 
 def active_generative_ids(config_dir: Optional[str] = None) -> List[str]:
     """model_id/name of the generative entry in active_models.json ([] if none)."""
-    am = read_json(os.path.join(config_dir or get_config_dir(), "active_models.json")) or {}
-    gen = am.get("generative") or {}
+    gen = _active_generative(config_dir)
     return [str(v) for v in (gen.get("model_id"), gen.get("name")) if v]
 
 
-def reasoning_applies(cfg: Optional[Dict[str, Any]], model_ids: Optional[List[str]]) -> bool:
-    """True when the served LLM is a thinking model (llm.reasoning.models patterns).
+def reasoning_applies(
+    cfg: Optional[Dict[str, Any]],
+    model_ids: Optional[List[str]],
+    model_path: Optional[str] = None,
+) -> bool:
+    """True when the served LLM is a thinking model.
 
-    The shipped default GGUF is named only by its shard file, so an id whose
-    basename equals llm.filename also counts as llm.repo_id. No ids -> the
-    configured default (llm.model_name, llm.repo_id).
+    First choice: the GGUF's own chat template (``model_path``) mentions
+    <think>. Fallback when it cannot be read: llm.reasoning.models patterns
+    against the ids. The shipped default GGUF is named only by its shard file,
+    so an id whose basename equals llm.filename also counts as llm.repo_id.
+    No ids -> the configured default (llm.model_name, llm.repo_id).
     """
+    if model_path:
+        detected = supports_thinking(model_path)
+        if detected is not None:
+            return detected
     llm = (cfg or {}).get("llm") or {}
     pats = (llm.get("reasoning") or {}).get("models")
     if not isinstance(pats, list) or not pats:
@@ -73,6 +104,7 @@ def resolve_chat_template(
     cfg: Optional[Dict[str, Any]],
     config_dir: Optional[str] = None,
     model_ids: Optional[List[str]] = None,
+    model_path: Optional[str] = None,
 ) -> Optional[Dict[str, str]]:
     """llm.chat_template -> {"chat_format", "path"} (absolute) or None.
 
@@ -87,8 +119,17 @@ def resolve_chat_template(
     ct = ((cfg or {}).get("llm") or {}).get("chat_template")
     if not isinstance(ct, dict) or ct.get("enabled") is False:
         return None
-    ids = active_generative_ids(config_dir) if model_ids is None else model_ids
-    if not reasoning_applies(cfg, ids):
+    if model_ids is None and model_path is None:
+        recorded = read_json(os.path.join(config_dir or get_config_dir(), LLM_RUNTIME_FILE)).get("thinking")
+        if isinstance(recorded, bool):
+            if not recorded:
+                log.info("llm.chat_template skipped: served model recorded thinking=false")
+                return None
+        elif not reasoning_applies(cfg, active_generative_ids(config_dir)):
+            log.info("llm.chat_template skipped: active model is not a thinking model")
+            return None
+    elif not reasoning_applies(cfg, model_ids or [], model_path):
+        ids = model_ids or [model_path]
         log.info("llm.chat_template skipped: %s is not a thinking model; using the GGUF template", ids)
         return None
     fmt = ct.get("chat_format")

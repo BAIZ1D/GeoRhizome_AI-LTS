@@ -62,19 +62,30 @@ def _current_profile() -> Dict[str, Any]:
     return ram_profile.resolve_profile(ram_profile.detect_ram_gb(), _has_accel(), cfg, CONFIG_DIR)
 
 
-def _llm_launch_args(model_ids: Optional[List[str]] = None) -> List[str]:
+def _llm_ids(model_path: str, model_id: Optional[str]) -> List[str]:
+    return [i for i in (model_id, os.path.basename(model_path)) if i]
+
+
+def _llm_thinking(model_path: str, model_id: Optional[str] = None) -> bool:
+    """Thinking model? From the GGUF's own chat template, name patterns as fallback."""
+    cfg = ram_profile.load_app_config(CONFIG_DIR)
+    return ram_profile.reasoning_applies(cfg, _llm_ids(model_path, model_id), model_path)
+
+
+def _llm_launch_args(model_path: Optional[str] = None, model_id: Optional[str] = None) -> List[str]:
     """Launch args for the model about to be served (active_models.json still
-    names the previous one at this point, so the ids are passed explicitly)."""
+    names the previous one at this point, so the model is passed explicitly)."""
     profile = _current_profile()
-    if model_ids is not None:
+    if model_path is not None:
         cfg = ram_profile.load_app_config(CONFIG_DIR)
-        profile["chat_template"] = ram_profile.resolve_chat_template(cfg, CONFIG_DIR, model_ids)
+        profile["chat_template"] = ram_profile.resolve_chat_template(
+            cfg, CONFIG_DIR, _llm_ids(model_path, model_id), model_path)
+        ram_profile.record_llm_runtime(CONFIG_DIR, model_path, _llm_thinking(model_path, model_id))
     return ram_profile.llm_cli_args(profile)
 
 
 def _llama_cmd(model_path: str, model_id: Optional[str] = None) -> List[str]:
-    ids = [i for i in (model_id, os.path.basename(model_path)) if i]
-    return [sys.executable, "-m", "llama_cpp.server", "--model", model_path] + _llm_launch_args(ids) + [
+    return [sys.executable, "-m", "llama_cpp.server", "--model", model_path] + _llm_launch_args(model_path, model_id) + [
         "--n_gpu_layers", "-1", "--port", "8003", "--host", "127.0.0.1"]
 
 

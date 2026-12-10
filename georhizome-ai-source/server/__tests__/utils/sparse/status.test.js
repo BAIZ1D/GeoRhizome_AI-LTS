@@ -105,21 +105,11 @@ describe("sparseCounts / effectiveHybrid", () => {
     expect((await sparseCounts(d)).status).toBe(await sparseStatus(d));
   });
 
-  test("effectiveHybrid truth table", () => {
-    const on = { hybridCfg: { enabled: true }, sparseCfg: { enabled: true } };
-    const hOff = {
-      hybridCfg: { enabled: false },
-      sparseCfg: { enabled: true },
-    };
-    const sOff = {
-      hybridCfg: { enabled: true },
-      sparseCfg: { enabled: false },
-    };
-    expect(effectiveHybrid(false, on)).toBe(false);
-    expect(effectiveHybrid(null, on)).toBe(true);
-    expect(effectiveHybrid(undefined, hOff)).toBe(false);
-    expect(effectiveHybrid(true, hOff)).toBe(true);
-    expect(effectiveHybrid(true, sOff)).toBe(false);
-    expect(effectiveHybrid(null, sOff)).toBe(false);
+  test("effectiveHybrid: workspace toggle alone decides", () => {
+    expect(effectiveHybrid(true)).toBe(true);
+    expect(effectiveHybrid(false)).toBe(false);
+    expect(effectiveHybrid(null)).toBe(false);
+    expect(effectiveHybrid(undefined)).toBe(false);
   });
+
 });

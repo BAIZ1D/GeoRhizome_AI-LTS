@@ -30,11 +30,12 @@ async function sparseCounts(table) {
   };
 }
 
-/** Mirrors lance performSimilaritySearch hybrid gating. */
-function effectiveHybrid(workspaceHybrid, { hybridCfg, sparseCfg } = {}) {
-  if (workspaceHybrid === false) return false;
-  if (workspaceHybrid == null && !hybridCfg?.enabled) return false;
-  return sparseCfg?.enabled === true;
+/**
+ * Mirrors lance performSimilaritySearch hybrid gating: the workspace toggle
+ * alone decides (on only when explicitly true; unset = off).
+ */
+function effectiveHybrid(workspaceHybrid) {
+  return workspaceHybrid === true;
 }
 
 module.exports = { sparseStatus, sparseCounts, effectiveHybrid };

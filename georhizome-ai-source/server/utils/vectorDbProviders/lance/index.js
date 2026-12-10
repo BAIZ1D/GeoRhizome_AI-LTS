@@ -1052,12 +1052,9 @@ class LanceDb extends VectorDatabase {
     const queryVector = await EmbedderEngine.embedTextInput(input);
 
     const started = Date.now();
-    const hybridCfg = loadHybridConfig();
+    // The per-workspace toggle alone decides; unset (null) means off.
     let fallback = null;
-    if (hybrid === false) fallback = REASONS.HYBRID_DISABLED_WORKSPACE;
-    else if (hybrid == null && !hybridCfg.enabled)
-      fallback = REASONS.HYBRID_DISABLED_GLOBAL;
-    else if (!loadSparseConfig().enabled) fallback = REASONS.SPARSE_DISABLED;
+    if (hybrid !== true) fallback = REASONS.HYBRID_DISABLED_WORKSPACE;
 
     let result = null;
     let path = null;

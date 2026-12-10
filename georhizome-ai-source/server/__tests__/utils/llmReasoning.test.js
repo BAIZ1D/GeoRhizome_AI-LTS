@@ -6,6 +6,7 @@ const {
   applySoftSwitch,
   groundingReminder,
   restoreThinkOpen,
+  reasoningApplies,
 } = require("../../utils/helpers/llmReasoning");
 
 function writeCfg(obj) {
@@ -118,5 +119,50 @@ describe("llmReasoning", () => {
     const en = groundingReminder("Who is the narrator?");
     expect(en).toMatch(/full sentences/);
     expect(en).not.toMatch(/thinking/);
+  });
+
+  test("non-thinking active model: no soft switch, no forced <think>", () => {
+    const repoCfg = JSON.parse(
+      fs.readFileSync(
+        path.resolve(__dirname, "../../../../config/app_config.json"),
+        "utf-8"
+      )
+    );
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rsn-am-"));
+    const p = path.join(dir, "app_config.json");
+    fs.writeFileSync(p, JSON.stringify(repoCfg));
+    const am = (model_id) =>
+      fs.writeFileSync(
+        path.join(dir, "active_models.json"),
+        JSON.stringify({ generative: { model_id, name: model_id } })
+      );
+    am("dahara1/Qwen2.5-1.5B-Instruct-gguf-japanese-imatrix-128K");
+    const r = loadLlmReasoning(p);
+    expect(r).toMatchObject({ enabled: false, forced_open: false });
+    expect(applySoftSwitch("質問", r)).toBe("質問");
+    expect(restoreThinkOpen("答え", r)).toBe("答え");
+    am("Q8_0-00001-of-00002.gguf");
+    expect(loadLlmReasoning(p)).toMatchObject({
+      enabled: true,
+      forced_open: true,
+    });
+  });
+
+  test("reasoningApplies patterns", () => {
+    const llm = {
+      repo_id: "webbigdata/Qwen3-0.6B_WBD",
+      filename: "Q8_0-00001-of-00002.gguf",
+    };
+    expect(reasoningApplies(llm, ["Q8_0-00001-of-00002.gguf"])).toBe(true);
+    expect(reasoningApplies(llm, ["Qwen/Qwen3-8B-GGUF"])).toBe(true);
+    expect(reasoningApplies(llm, ["dahara1/Qwen2.5-1.5B-Instruct"])).toBe(
+      false
+    );
+    expect(
+      reasoningApplies({ ...llm, reasoning: { models: ["swallow"] } }, [
+        "tokyotech-llm/Llama-3.1-Swallow-8B",
+      ])
+    ).toBe(true);
+    expect(reasoningApplies({}, [])).toBe(true);
   });
 });

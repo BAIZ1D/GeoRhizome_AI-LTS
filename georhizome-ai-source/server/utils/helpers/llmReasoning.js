@@ -19,26 +19,74 @@ function resolveConfigPath() {
   return path.resolve(__dirname, "../../../../config/app_config.json");
 }
 
+// Mirrors services/core/ram_profile.py FALLBACK_THINKING_MODELS.
+const FALLBACK_THINKING_MODELS = ["qwen3"];
+
+function activeGenerativeIds(configPath) {
+  try {
+    const p = path.join(path.dirname(configPath), "active_models.json");
+    if (!fs.existsSync(p)) return [];
+    const gen = JSON.parse(fs.readFileSync(p, "utf-8"))?.generative || {};
+    return [gen.model_id, gen.name].filter(Boolean).map(String);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Mirrors ram_profile.reasoning_applies: true when the served LLM is a
+ * thinking model (llm.reasoning.models patterns, default qwen3). The shipped
+ * GGUF is named only by its shard file, so llm.filename counts as llm.repo_id.
+ * @param {object} llm app_config.llm
+ * @param {string[]} ids active generative model_id/name
+ */
+function reasoningApplies(llm = {}, ids = []) {
+  const pats =
+    Array.isArray(llm?.reasoning?.models) && llm.reasoning.models.length
+      ? llm.reasoning.models
+      : FALLBACK_THINKING_MODELS;
+  let list = ids.filter(Boolean).map(String);
+  if (!list.length)
+    list = [llm?.model_name, llm?.repo_id].filter(Boolean).map(String);
+  if (!list.length) return true; // nothing configured: keep the Qwen3 default
+  const defaultFile = path.basename(String(llm?.filename || ""));
+  if (
+    defaultFile &&
+    llm?.repo_id &&
+    list.some((i) => path.basename(i) === defaultFile)
+  )
+    list.push(String(llm.repo_id));
+  const low = list.map((i) => i.toLowerCase());
+  return pats.some(
+    (p) => p && low.some((i) => i.includes(String(p).toLowerCase()))
+  );
+}
+
 /**
  * @param {string} [configPath] optional app_config.json path (tests)
- * @returns {{enabled:boolean, soft_switch:string}}
+ * @returns {{enabled:boolean, soft_switch:string, forced_open:boolean}}
  */
 function loadLlmReasoning(configPath) {
   let cfg = {};
   let template = {};
+  let thinking = true;
   try {
     const p = configPath || resolveConfigPath();
     if (fs.existsSync(p)) {
       const llm = JSON.parse(fs.readFileSync(p, "utf-8"))?.llm || {};
       cfg = llm.reasoning || {};
       template = llm.chat_template || {};
+      thinking = reasoningApplies(llm, activeGenerativeIds(p));
     }
   } catch {
     cfg = {};
     template = {};
   }
+  // Non-thinking models (Qwen2.5, Llama, ...) get no soft switch and no
+  // forced-open <think>; the launcher serves them with their GGUF template.
   const enabled =
-    typeof cfg.enabled === "boolean" ? cfg.enabled : FALLBACK.enabled;
+    thinking &&
+    (typeof cfg.enabled === "boolean" ? cfg.enabled : FALLBACK.enabled);
   const sw =
     typeof cfg.soft_switch === "string" && cfg.soft_switch.trim()
       ? cfg.soft_switch.trim()
@@ -99,6 +147,7 @@ function groundingReminder(userPrompt) {
 
 module.exports = {
   loadLlmReasoning,
+  reasoningApplies,
   applySoftSwitch,
   groundingReminder,
   restoreThinkOpen,

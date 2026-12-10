@@ -62,12 +62,19 @@ def _current_profile() -> Dict[str, Any]:
     return ram_profile.resolve_profile(ram_profile.detect_ram_gb(), _has_accel(), cfg, CONFIG_DIR)
 
 
-def _llm_launch_args() -> List[str]:
-    return ram_profile.llm_cli_args(_current_profile())
+def _llm_launch_args(model_ids: Optional[List[str]] = None) -> List[str]:
+    """Launch args for the model about to be served (active_models.json still
+    names the previous one at this point, so the ids are passed explicitly)."""
+    profile = _current_profile()
+    if model_ids is not None:
+        cfg = ram_profile.load_app_config(CONFIG_DIR)
+        profile["chat_template"] = ram_profile.resolve_chat_template(cfg, CONFIG_DIR, model_ids)
+    return ram_profile.llm_cli_args(profile)
 
 
-def _llama_cmd(model_path: str) -> List[str]:
-    return [sys.executable, "-m", "llama_cpp.server", "--model", model_path] + _llm_launch_args() + [
+def _llama_cmd(model_path: str, model_id: Optional[str] = None) -> List[str]:
+    ids = [i for i in (model_id, os.path.basename(model_path)) if i]
+    return [sys.executable, "-m", "llama_cpp.server", "--model", model_path] + _llm_launch_args(ids) + [
         "--n_gpu_layers", "-1", "--port", "8003", "--host", "127.0.0.1"]
 
 
@@ -958,7 +965,7 @@ def serve_model(req: ServeRequest, background_tasks: BackgroundTasks):
                 if is_mlx_local:
                     cmd = [sys.executable, "-m", "mlx_lm", "server", "--model", local_direct_path, "--port", "8003", "--host", "127.0.0.1"]
                 else:
-                    cmd = _llama_cmd(local_direct_path)
+                    cmd = _llama_cmd(local_direct_path, actual_model_id)
                 
                 p = subprocess.Popen(cmd)
                 ACTIVE_PROCESSES["generative"] = {
@@ -999,7 +1006,7 @@ def serve_model(req: ServeRequest, background_tasks: BackgroundTasks):
                 return
             if os.path.exists(model_path):
                 print(f"[HardwareServer] Model file {target_file} already exists on disk. Serving directly...")
-                cmd = _llama_cmd(model_path)
+                cmd = _llama_cmd(model_path, actual_model_id)
                 p = subprocess.Popen(cmd)
                 ACTIVE_PROCESSES["generative"] = {
                     "pid": p.pid,
@@ -1032,7 +1039,7 @@ def serve_model(req: ServeRequest, background_tasks: BackgroundTasks):
                 ACTIVE_DOWNLOAD_STATE["is_downloading"] = False
 
             if os.path.exists(model_path):
-                cmd = _llama_cmd(model_path)
+                cmd = _llama_cmd(model_path, actual_model_id)
                 p = subprocess.Popen(cmd)
                 ACTIVE_PROCESSES["generative"] = {
                     "pid": p.pid,

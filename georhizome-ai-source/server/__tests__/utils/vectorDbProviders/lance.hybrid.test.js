@@ -251,17 +251,18 @@ describe("lance hybrid retrieval", () => {
     expect(scoreTable).not.toHaveBeenCalled();
   });
 
-  test("hybrid disabled workspace / global / sparse", async () => {
+  test("workspace toggle alone gates hybrid (global flags ignored)", async () => {
     await search({ hybrid: false });
     expect(lastLine()).toMatch(/reason=hybrid_disabled_workspace/);
     logSpy.mockClear();
-    G.hybridCfg = cfgOf({ enabled: false });
     await search({ hybrid: null });
-    expect(lastLine()).toMatch(/reason=hybrid_disabled_global/);
+    expect(lastLine()).toMatch(/reason=hybrid_disabled_workspace/);
+    expect(scoreTable).not.toHaveBeenCalled();
     logSpy.mockClear();
+    G.hybridCfg = cfgOf({ enabled: false });
     G.sparseEnabled = false;
     await search({ hybrid: true });
-    expect(lastLine()).toMatch(/reason=sparse_disabled/);
+    expect(lastLine()).toMatch(/retrievalPath=hybrid_/);
     expect(retrievalLines()).toHaveLength(1);
   });
 

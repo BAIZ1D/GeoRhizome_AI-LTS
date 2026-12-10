@@ -20,8 +20,6 @@ const { getVectorDbClass } = require("../utils/helpers");
 const sparseRebuild = require("../utils/sparse/rebuild");
 const stageStore = require("../utils/sparse/stageStore");
 const { effectiveHybrid } = require("../utils/sparse/status");
-const { loadHybridConfig } = require("../utils/hybrid/config");
-const { loadSparseConfig } = require("../utils/sparse/config");
 const { KnowledgeSyncError } = require("../utils/knowledgeSync/errors");
 const { handleFileUpload, handlePfpUpload } = require("../utils/files/multer");
 const { validatedRequest } = require("../utils/middleware/validatedRequest");
@@ -440,10 +438,7 @@ function workspaceEndpoints(app) {
       sparseStatus: counts.status,
       total: counts.total,
       withSparse: counts.withSparse,
-      effectiveHybrid: effectiveHybrid(workspace.hybridSearch, {
-        hybridCfg: loadHybridConfig(),
-        sparseCfg: loadSparseConfig(),
-      }),
+      effectiveHybrid: effectiveHybrid(workspace.hybridSearch),
       job: safeJob(job, { detail }),
     };
   }

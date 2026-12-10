@@ -112,7 +112,7 @@ describe("GET /workspace/:slug/sparse-status", () => {
   });
 
   test("200 with status in single-user mode", async () => {
-    Workspace.get.mockResolvedValue({ slug: "w1" });
+    Workspace.get.mockResolvedValue({ slug: "w1", hybridSearch: true });
     mockProvider.sparseCounts.mockResolvedValue({
       status: "partial",
       total: 10,
@@ -191,16 +191,12 @@ describe("effectiveHybrid", () => {
   test("workspace hybridSearch false -> false", async () => {
     expect(await eff({ hybridSearch: false })).toBe(false);
   });
-  test("null + global hybrid off -> false", async () => {
-    mockHybridEnabled = false;
+  test("unset (null) -> false even with global flags on", async () => {
     expect(await eff({ hybridSearch: null })).toBe(false);
   });
-  test("sparse disabled -> false", async () => {
-    mockSparseEnabled = false;
-    expect(await eff({ hybridSearch: true })).toBe(false);
-  });
-  test("workspace true + sparse on -> true", async () => {
+  test("workspace true -> true even with global hybrid and sparse off", async () => {
     mockHybridEnabled = false;
+    mockSparseEnabled = false;
     expect(await eff({ hybridSearch: true })).toBe(true);
   });
 });

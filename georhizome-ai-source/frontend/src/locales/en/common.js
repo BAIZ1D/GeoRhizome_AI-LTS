@@ -119,10 +119,7 @@ const TRANSLATIONS = {
   "hybrid-search": {
     title: "Hybrid Search (keyword + semantic)",
     description:
-      "Combines semantic and keyword search, then reranks with Ruri. Turn off to use semantic search only.",
-    "option-default": "Follow system setting",
-    "option-on": "On",
-    "option-off": "Off",
+      "When on, combines semantic and keyword search, then reranks with Ruri. Every answer will be slower.",
   },
   login: {
     "multi-user": {

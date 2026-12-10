@@ -113,10 +113,7 @@ const TRANSLATIONS = {
   "hybrid-search": {
     title: "ハイブリッド検索（キーワード＋意味）",
     description:
-      "意味検索とキーワード検索を組み合わせ、Ruri で再ランク付けします。オフにすると意味検索のみを使用します。",
-    "option-default": "システム設定に従う",
-    "option-on": "オン",
-    "option-off": "オフ",
+      "オンにすると、意味検索にキーワード検索を組み合わせて Ruri で再ランク付けします。各回答の生成が遅くなります。",
   },
   login: {
     "multi-user": {

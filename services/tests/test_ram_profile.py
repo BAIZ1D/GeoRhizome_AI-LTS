@@ -103,6 +103,9 @@ def test_chat_template_follows_active_models(cfg, tmp_path):
     (tmp_path / "active_models.json").write_text(json.dumps(
         {"generative": {"model_id": "Q8_0-00001-of-00002.gguf"}}))
     assert rp.resolve_chat_template(cfg, str(tmp_path)) is not None
+    # The served GGUF's recorded flag (llm_runtime.json) wins over the name.
+    rp.record_llm_runtime(str(tmp_path), "Q8_0-00001-of-00002.gguf", False)
+    assert rp.resolve_chat_template(cfg, str(tmp_path)) is None
 
 
 def test_thinking_template_opens_think():

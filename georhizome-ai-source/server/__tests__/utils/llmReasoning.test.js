@@ -146,6 +146,23 @@ describe("llmReasoning", () => {
       enabled: true,
       forced_open: true,
     });
+    // llm_runtime.json (from the GGUF's own template) wins over name patterns.
+    const rt = (thinking) =>
+      fs.writeFileSync(
+        path.join(dir, "llm_runtime.json"),
+        JSON.stringify({ model_file: "x.gguf", thinking })
+      );
+    rt(false);
+    expect(loadLlmReasoning(p)).toMatchObject({
+      enabled: false,
+      forced_open: false,
+    });
+    am("dahara1/Qwen2.5-1.5B-Instruct-gguf-japanese-imatrix-128K");
+    rt(true);
+    expect(loadLlmReasoning(p)).toMatchObject({
+      enabled: true,
+      forced_open: true,
+    });
   });
 
   test("reasoningApplies patterns", () => {

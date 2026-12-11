@@ -8,6 +8,7 @@ const {
 } = require("../utils/http");
 const { normalizePath, isWithin } = require("../utils/files");
 const { Workspace } = require("../models/workspace");
+const { effectiveImageUnderstanding } = require("../utils/vision/status");
 const { Document } = require("../models/documents");
 const locks = require("../utils/knowledgeSync/locks");
 const {
@@ -162,8 +163,14 @@ function workspaceEndpoints(app) {
           return;
         }
 
-        const { success, reason } =
-          await Collector.processDocument(originalname);
+        const uploadWs = await Workspace.get({
+          slug: String(request.params?.slug || ""),
+        });
+        const { success, reason } = await Collector.processDocument(
+          originalname,
+          {},
+          { enabled: effectiveImageUnderstanding(uploadWs?.imageUnderstanding) }
+        );
         if (!success) {
           response.status(500).json({ success: false, error: reason }).end();
           return;
@@ -1119,8 +1126,15 @@ function workspaceEndpoints(app) {
           return;
         }
 
-        const { success, reason, documents } =
-          await Collector.processDocument(originalname);
+        const { success, reason, documents } = await Collector.processDocument(
+          originalname,
+          {},
+          {
+            enabled: effectiveImageUnderstanding(
+              currWorkspace.imageUnderstanding
+            ),
+          }
+        );
         if (!success || documents?.length === 0) {
           console.error("upload-and-embed processing failed:", reason);
           response

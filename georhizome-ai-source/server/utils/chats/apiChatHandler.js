@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require("uuid");
 const { DocumentManager } = require("../DocumentManager");
+const { effectiveImageUnderstanding } = require("../vision/status");
 const { WorkspaceChats } = require("../../models/workspaceChats");
 const { getVectorDbClass, getLLMProvider } = require("../helpers");
 const { writeResponseChunk } = require("../helpers/chat/responses");
@@ -41,7 +42,7 @@ const {
  * @param {{name: string, mime: string, contentString: string}[]} attachments
  * @returns {Promise<{parsedDocuments: Object[], imageAttachments: {name: string; mime: string; contentString: string}[]}>}
  */
-async function processDocumentAttachments(attachments = []) {
+async function processDocumentAttachments(attachments = [], workspace = null) {
   if (!Array.isArray(attachments) || attachments.length === 0)
     return { parsedDocuments: [], imageAttachments: [] };
   const documentAttachments = [];
@@ -85,8 +86,13 @@ async function processDocumentAttachments(attachments = []) {
         throw new Error(`Invalid file path for attachment ${filename}`);
       fs.writeFileSync(filePath, buffer);
 
-      const { success, reason, documents } =
-        await Collector.parseDocument(filename);
+      const { success, reason, documents } = await Collector.parseDocument(
+        filename,
+        {},
+        {
+          enabled: effectiveImageUnderstanding(workspace?.imageUnderstanding),
+        }
+      );
       if (success && documents?.length > 0) parsedDocuments.push(...documents);
       else console.warn(`Failed to parse attachment ${filename}:`, reason);
     } catch (error) {
@@ -290,7 +296,10 @@ async function chatSync({
       });
     });
 
-  const processedAttachments = await processDocumentAttachments(attachments);
+  const processedAttachments = await processDocumentAttachments(
+    attachments,
+    workspace
+  );
   const parsedAttachments = processedAttachments.parsedDocuments;
   attachments = processedAttachments.imageAttachments;
   parsedAttachments.forEach((doc) => {
@@ -661,7 +670,10 @@ async function streamChat({
       });
     });
 
-  const processedAttachments = await processDocumentAttachments(attachments);
+  const processedAttachments = await processDocumentAttachments(
+    attachments,
+    workspace
+  );
   const parsedAttachments = processedAttachments.parsedDocuments;
   attachments = processedAttachments.imageAttachments;
   parsedAttachments.forEach((doc) => {
@@ -855,3 +867,4 @@ module.exports.ApiChatHandler = {
   chatSync,
   streamChat,
 };
+module.exports.processDocumentAttachments = processDocumentAttachments;

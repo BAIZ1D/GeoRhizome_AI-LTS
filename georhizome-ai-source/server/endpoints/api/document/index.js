@@ -10,6 +10,7 @@ const {
 } = require("../../../utils/files");
 const { reqBody, safeJsonParse } = require("../../../utils/http");
 const { EventLogs } = require("../../../models/eventLogs");
+const { resolveVisionForSlugs } = require("../../../utils/vision/status");
 const { CollectorApi } = require("../../../utils/collectorApi");
 const fs = require("fs");
 const path = require("path");
@@ -139,7 +140,8 @@ function apiDocumentEndpoints(app) {
 
         const { success, reason, documents } = await Collector.processDocument(
           originalname,
-          metadata
+          metadata,
+          { enabled: await resolveVisionForSlugs(addToWorkspaces) }
         );
 
         if (!success) {
@@ -293,7 +295,8 @@ function apiDocumentEndpoints(app) {
         // Process the uploaded document with metadata
         const { success, reason, documents } = await Collector.processDocument(
           originalname,
-          metadata
+          metadata,
+          { enabled: await resolveVisionForSlugs(addToWorkspaces) }
         );
         if (!success) {
           return response

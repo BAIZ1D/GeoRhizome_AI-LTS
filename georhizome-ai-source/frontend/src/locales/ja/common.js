@@ -115,6 +115,11 @@ const TRANSLATIONS = {
     description:
       "オンにすると、意味検索にキーワード検索を組み合わせて Ruri で再ランク付けします。各回答の生成が遅くなります。",
   },
+  imageUnderstanding: {
+    title: "画像理解",
+    description:
+      "PDFに埋め込まれた画像や図の文字を読み取り、検索できるようにします（スキャンページは通常の文字認識のままです）。アップロードに時間がかかります。",
+  },
   login: {
     "multi-user": {
       welcome: "ようこそ",

@@ -28,9 +28,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import psutil
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import reranker_runtime as rr
+from core import vision_busy
 from core.config_io import get_config_dir
 
 REAPER_TICK_S = 30.0
@@ -210,10 +212,36 @@ def health() -> Dict[str, Any]:
     return engine.health()
 
 
+UNLOAD_WAIT_S = 8.0
+VISION_BUSY_RETRY_AFTER_S = 15
+
+
+@app.post("/unload")
+def unload_model() -> Dict[str, Any]:
+    """Release the model now (same path as idle unload); lazy-reloads on the next request."""
+    if engine.model is None:
+        return {"unloaded": False}
+    if not engine.infer_slot.acquire(timeout=UNLOAD_WAIT_S):
+        return {"unloaded": False, "busy": True}
+    try:
+        if engine.model is None:
+            return {"unloaded": False}
+        engine.unload()
+        return {"unloaded": True}
+    finally:
+        engine.infer_slot.release()
+
+
 @app.post("/rerank")
 def rerank(req: RerankRequest):
     if not req.query or not req.candidates:
         return {"results": []}
+    if engine.model is None:
+        # W1: the VLM owns memory; refuse a lazy reload instead of loading beside it.
+        path, stale = vision_busy.settings(engine.config_dir)
+        if vision_busy.is_busy(path, stale):
+            return JSONResponse(status_code=503, content={"error": "vision_busy"},
+                                headers={"Retry-After": str(VISION_BUSY_RETRY_AFTER_S)})
     timeout_s = float(engine.cfg.get("timeout_ms", rr.FALLBACK_TIMEOUT_MS)) / 1000.0
     if not engine.infer_slot.acquire(timeout=timeout_s):
         raise HTTPException(status_code=503, detail="reranker busy")

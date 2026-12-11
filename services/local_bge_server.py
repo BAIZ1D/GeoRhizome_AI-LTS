@@ -28,6 +28,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from core import vision_busy
 from core.config_io import get_config_dir
 from core.ram_profile import detect_ram_gb, low_ram_max_gb
 
@@ -321,9 +322,43 @@ def health() -> Dict[str, Any]:
     return engine.health()
 
 
+UNLOAD_WAIT_S = 8.0
+VISION_BUSY_RETRY_AFTER_S = 15
+
+
+@app.post("/unload")
+def unload_model() -> Dict[str, Any]:
+    """Release the model now (same path as idle unload); lazy-reloads on the next request."""
+    if engine.model is None:
+        return {"unloaded": False}
+    if not engine.infer_slot.acquire(timeout=UNLOAD_WAIT_S):
+        return {"unloaded": False, "busy": True}
+    try:
+        if engine.model is None:
+            return {"unloaded": False}
+        engine.unload()
+        return {"unloaded": True}
+    finally:
+        engine.infer_slot.release()
+
+
+def _vision_busy_response() -> Optional[JSONResponse]:
+    """503 vision_busy while the VLM owns memory and this model would have to lazy-reload (W1)."""
+    if engine.model is not None:
+        return None
+    path, stale = vision_busy.settings(engine.config_dir)
+    if not vision_busy.is_busy(path, stale):
+        return None
+    return JSONResponse(status_code=503, content={"error": "vision_busy"},
+                        headers={"Retry-After": str(VISION_BUSY_RETRY_AFTER_S)})
+
+
 @app.post("/v1/embeddings")
 @app.post("/embeddings")
 def create_embedding(req: EmbeddingRequest):
+    busy = _vision_busy_response()
+    if busy is not None:
+        return busy
     input_text = [req.input] if isinstance(req.input, str) else list(req.input)
     chunk = engine.cfg["chunk_size"]
     # Capped to chunk_size chars per text to prevent attention matrix memory explosion

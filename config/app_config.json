@@ -266,6 +266,10 @@
       8001,
       8003
     ],
+    "peer_kill_ports": [
+      8003
+    ],
+    "prompt_lang": "ja",
     "verification": {
       "off_charset_max": 0.02,
       "max_chars_per_100px2": 0.2,

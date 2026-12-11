@@ -7,6 +7,8 @@ import Workspace from "@/models/workspace";
 import showToast from "@/utils/toast";
 import FileUploadWarningModal from "./FileUploadWarningModal";
 import pluralize from "pluralize";
+import { useTranslation } from "react-i18next";
+import { formatProgress } from "@/utils/uploadProgress.mjs";
 
 export const DndUploaderContext = createContext();
 export const REMOVE_ATTACHMENT_EVENT = "ATTACHMENT_REMOVE";
@@ -45,6 +47,7 @@ export function DnDFileUploaderProvider({
   threadSlug = null,
   children,
 }) {
+  const { t } = useTranslation();
   const [files, setFiles] = useState([]);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -231,9 +234,44 @@ export function DnDFileUploaderProvider({
       const formData = new FormData();
       formData.append("file", attachment.file, attachment.file.name);
       formData.append("threadSlug", threadSlug || null);
+      // Poll the collector progress (same endpoint/cadence as the upload modal)
+      // while the parse request is pending; stopped in finally.
+      const API_BASE = import.meta.env.VITE_API_BASE || "/api";
+      const pollTimer = setInterval(async () => {
+        try {
+          const res = await fetch(
+            `${API_BASE}/workspace/${workspace.slug}/upload-progress?filename=${encodeURIComponent(attachment.file.name)}`,
+            {
+              headers: {
+                Authorization: `Bearer ${window.localStorage.getItem("anythingllm_authToken")}`,
+              },
+            }
+          );
+          if (!res.ok) return;
+          const progress = await res.json();
+          if (!progress || progress.stage !== "convert") return;
+          const progressMessage =
+            progress.step === "vlm"
+              ? t("chat.attachment.vlmWorking", {
+                  current: Number(progress.current) || 0,
+                  total: Number(progress.total) || 0,
+                })
+              : formatProgress(progress, t);
+          setFiles((prev) =>
+            prev.map((prevFile) =>
+              prevFile.uid !== attachment.uid ||
+              prevFile.status !== "in_progress"
+                ? prevFile
+                : { ...prevFile, progressMessage }
+            )
+          );
+        } catch {}
+      }, 1500);
+
       promises.push(
-        Workspace.parseFile(workspace.slug, formData).then(
-          async ({ response, data }) => {
+        Workspace.parseFile(workspace.slug, formData)
+          .finally(() => clearInterval(pollTimer))
+          .then(async ({ response, data }) => {
             if (!response.ok) {
               const updates = {
                 status: "failed",
@@ -291,8 +329,7 @@ export function DnDFileUploaderProvider({
                     : { ...prevFile, ...updates }
               )
             );
-          }
-        )
+          })
       );
     }
 

@@ -50,8 +50,16 @@ export default function AttachmentManager({ attachments }) {
  * @param {{attachment: import("../../DnDWrapper").Attachment}}
  */
 function AttachmentItem({ attachment, onImageClick }) {
-  const { uid, file, status, error, document, type, contentString } =
-    attachment;
+  const {
+    uid,
+    file,
+    status,
+    error,
+    document,
+    type,
+    contentString,
+    progressMessage,
+  } = attachment;
   const { iconBgColor, Icon } = displayFromFile(file);
 
   const [progressPercent, setProgressPercent] = useState(10);
@@ -133,11 +141,13 @@ function AttachmentItem({ attachment, onImageClick }) {
 
         {/* Detailed Stage Status */}
         <p className="text-[10px] font-medium leading-none text-white/80 light:text-gray-700">
-          {stage === "converting"
-            ? isPdf
-              ? "Stage 1: PDF → Markdown OCR Conversion..."
-              : "Stage 1: Converting Document to Markdown..."
-            : "Stage 2: Embedding Markdown into Workspace RAG..."}
+          {stage === "converting" && progressMessage
+            ? progressMessage
+            : stage === "converting"
+              ? isPdf
+                ? "Stage 1: PDF → Markdown OCR Conversion..."
+                : "Stage 1: Converting Document to Markdown..."
+              : "Stage 2: Embedding Markdown into Workspace RAG..."}
         </p>
       </div>
     );

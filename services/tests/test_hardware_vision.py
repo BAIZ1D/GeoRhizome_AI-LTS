@@ -182,14 +182,14 @@ def test_status_includes_vision_without_pid(hs, tmp_config_dir, monkeypatch):
     s = hs.hardware_status()["active_processes"]["vision"]
     cfg = _cfg(tmp_config_dir)
     assert s["port"] == cfg["port"] and s["alive"] is False
-    assert {"enabled", "binary_present", "files_present", "state"} <= set(s)
+    assert {"enabled", "binary_present", "files_present", "state", "busy"} <= set(s)
     assert s["model_id"] == cfg["model_name"]
 
 
 def test_status_alive_uses_in_memory_pid(hs, monkeypatch):
     monkeypatch.setattr(hs, "is_port_active", lambda p: False)
     monkeypatch.setattr(hs, "pid_alive", lambda pid: pid == 777)
-    monkeypatch.setattr(hs, "_vision_service_state", lambda c: "unloaded")
+    monkeypatch.setattr(hs, "_vision_service_health", lambda c: {"state": "unloaded", "busy": False})
     hs.hardware_status()  # seeds entry
     hs.VISION_PROC["pid"] = 777
     s = hs.hardware_status()["active_processes"]["vision"]

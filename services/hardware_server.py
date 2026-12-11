@@ -295,12 +295,13 @@ def _refresh_vision_state() -> None:
     ACTIVE_PROCESSES["vision"] = entry
 
 
-def _vision_service_state(cfg: Dict[str, Any]) -> Optional[str]:
-    """Best-effort supervisor state (unloaded|loading|loaded|missing_vcredist...), None if unreachable."""
+def _vision_service_health(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Best-effort supervisor /health ({state: unloaded|loading|loaded|missing_vcredist..., busy}); None if unreachable."""
     try:
         import urllib.request
         with urllib.request.urlopen(f"http://127.0.0.1:{int(cfg['port'])}/health", timeout=1.0) as r:
-            return str((json.loads(r.read().decode("utf-8")) or {}).get("state") or "")
+            data = json.loads(r.read().decode("utf-8"))
+            return data if isinstance(data, dict) else None
     except Exception:
         return None
 
@@ -1492,11 +1493,13 @@ def hardware_status():
         if cat == "vision":
             try:
                 vcfg = _vision_cfg()
+                health = (_vision_service_health(vcfg) if is_alive else None) or {}
                 entry.update({
                     "enabled": enabled,
                     "binary_present": _vision_binary_present(vcfg),
                     "files_present": _vision_files_present(vcfg),
-                    "state": _vision_service_state(vcfg) if is_alive else None,
+                    "state": health.get("state"),
+                    "busy": bool(health.get("busy")),
                 })
             except Exception:
                 entry["enabled"] = enabled

@@ -60,26 +60,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Tesseract (Windows, pinned installer + sha256)
+      - name: Install Tesseract (Windows, choco, version pinned as in install.ps1)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $url = "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
-          $sha = "c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9"
-          $exe = Join-Path $env:RUNNER_TEMP "tesseract-setup.exe"
-          Invoke-WebRequest -Uri $url -OutFile $exe
-          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $sha.ToUpper()) { throw "tesseract installer sha256 mismatch" }
-          $dir = Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR"
-          $p = Start-Process -FilePath $exe -ArgumentList @("/S", "/D=$dir") -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "tesseract install failed: $($p.ExitCode)" }
-          # NSIS re-launches itself, so -Wait can return early: wait for the binary
-          $deadline = (Get-Date).AddSeconds(300)
-          while (-not (Test-Path (Join-Path $dir "tesseract.exe")) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
-          Start-Sleep -Seconds 5
-          if (-not (Test-Path (Join-Path $dir "tesseract.exe"))) { throw "tesseract.exe missing after install: $dir" }
+          # The UB-Mannheim NSIS installer did not install silently on the runner (measured), so use choco
+          # with the same pin install.ps1 uses; fall back to the newest package only if that pin is gone.
+          choco install tesseract --version 5.5.3.20260724 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { choco install tesseract -y --no-progress }
+          $dir = Join-Path $env:ProgramFiles "Tesseract-OCR"
+          if (-not (Test-Path (Join-Path $dir "tesseract.exe"))) { throw "tesseract.exe not found in $dir" }
           & (Join-Path $dir "tesseract.exe") --version
           Add-Content -Path $env:GITHUB_PATH -Value $dir
-          Remove-Item $exe -Force
 
       - name: Install Tesseract (Linux)
         if: runner.os == 'Linux'

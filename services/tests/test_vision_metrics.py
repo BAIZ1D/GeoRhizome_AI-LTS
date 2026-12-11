@@ -55,3 +55,10 @@ def test_cer_cover_partial_reference():
     assert abs(m.cer_cover("あいう", "XXあXうYYY") - 1 / 3) < 1e-9
     assert m.cer_cover("あいう", "") == 1.0
     assert m.cer("あいう", "XXあいうYYY") > 0.5  # full CER penalises the uncovered text
+
+
+def test_has_loop_phrase_level():
+    phrase = "道路管理者は許可を与えることができる"
+    assert m.has_loop("前置き" + phrase * 3, 9, 80, 3)
+    assert not m.has_loop("前置き" + phrase * 2, 9, 80, 3)
+    assert not m.has_loop("○－○－○－○－" + "土壌汚染対策法に基づく調査及び措置", 9, 80, 3)

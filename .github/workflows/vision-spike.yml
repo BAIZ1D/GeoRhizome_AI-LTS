@@ -8,6 +8,11 @@ name: vision-spike
 # deleted in an always() step. Never enable `set -x` here (it would echo the environment).
 on:
   workflow_dispatch:
+    inputs:
+      include_ubuntu:
+        description: "Also run the informational ubuntu-latest job"
+        type: boolean
+        default: false
   push:
     branches:
       - ci/windows-e2e
@@ -30,18 +35,14 @@ jobs:
   spike:
     name: spike (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Budget: downloads+baseline ~25 min, stage A ~50, stage B <=125 (truncated by wall_budget.max_minutes 270),
-    # drills ~10, teardown 5. Hosted-runner cap is 360; 300 leaves margin.
-    timeout-minutes: 300
-    continue-on-error: ${{ !matrix.gating }}
+    # Budget (minutes): setup/downloads ~8 + 4 variants ~75-90 (wall_budget.max_minutes 150 truncates) +
+    # drills ~10 + teardown 5 = ~120; 180 leaves margin. Hosted-runner cap is 360.
+    timeout-minutes: 180
+    continue-on-error: ${{ matrix.os != 'windows-2025' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            gating: true
-          - os: ubuntu-latest
-            gating: false
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.include_ubuntu) && '["windows-2025","ubuntu-latest"]' || '["windows-2025"]') }}
     defaults:
       run:
         shell: bash
@@ -106,7 +107,7 @@ jobs:
           python scripts/ci/vision/run_drills.py --workdir "$VISION_WORK" --out-dir "$VISION_OUT" --runner "$RUNNER_LABEL"
 
       - name: Evaluate locked D12 gates (windows-2025 rows only)
-        if: matrix.gating
+        if: matrix.os == 'windows-2025'
         run: |
           set +e
           python scripts/ci/vision/check_vision_gate.py --metrics "$VISION_OUT/metrics.jsonl" --baseline "$VISION_OUT/baseline.jsonl" | tee "$VISION_OUT/gate-table.md"
@@ -143,7 +144,7 @@ jobs:
           find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -type d -name custom-documents -prune -exec rm -rf {} + 2>/dev/null || true
 
       - name: Fail job when the gate failed (windows-2025 gating)
-        if: matrix.gating
+        if: matrix.os == 'windows-2025'
         run: |
           echo "gate_rc=${gate_rc:-unset}"
           test "${gate_rc:-1}" = "0"

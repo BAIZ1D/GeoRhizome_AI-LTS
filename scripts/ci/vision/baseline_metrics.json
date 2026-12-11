@@ -1,0 +1,109 @@
+{
+ "note": "numeric only; shipped pipeline (markitdown_ocr_pipeline) on the frozen 7-page set; scanned = coverage CER",
+ "tesseract": [
+  "tesseract 5.5.3"
+ ],
+ "tessdata_sha256": {
+  "jpn.traineddata": "36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79",
+  "jpn_vert.traineddata": "1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548"
+ },
+ "platform": "darwin",
+ "items": {
+  "soil15_img1": {
+   "cls": "picture_text",
+   "cer": 0.0,
+   "cer_full": 0.0,
+   "out_ref_rate": 0.0,
+   "hyp_len": 16,
+   "ref_len": 16
+  },
+  "soil15_img3": {
+   "cls": "picture_text",
+   "cer": 0.0,
+   "cer_full": 0.0,
+   "out_ref_rate": 0.0,
+   "hyp_len": 21,
+   "ref_len": 21
+  },
+  "soil15_img5": {
+   "cls": "picture_text",
+   "cer": 0.08,
+   "cer_full": 0.08,
+   "out_ref_rate": 0.07692,
+   "hyp_len": 26,
+   "ref_len": 25
+  },
+  "soil15_img7": {
+   "cls": "picture_text",
+   "cer": 0.0,
+   "cer_full": 0.0,
+   "out_ref_rate": 0.0,
+   "hyp_len": 13,
+   "ref_len": 13
+  },
+  "soil15_img9": {
+   "cls": "picture_text",
+   "cer": 0.0,
+   "cer_full": 0.0,
+   "out_ref_rate": 0.0,
+   "hyp_len": 3,
+   "ref_len": 3
+  },
+  "soil17_img1": {
+   "cls": "picture_text",
+   "cer": 0.0,
+   "cer_full": 0.0,
+   "out_ref_rate": 0.0,
+   "hyp_len": 14,
+   "ref_len": 14
+  },
+  "soil17_img3": {
+   "cls": "picture_text",
+   "cer": 0.0625,
+   "cer_full": 0.0625,
+   "out_ref_rate": 0.0625,
+   "hyp_len": 16,
+   "ref_len": 16
+  },
+  "doro13_spread": {
+   "cls": "scanned",
+   "cer": 0.74608,
+   "cer_full": 0.81054,
+   "out_ref_rate": 0.04029,
+   "hyp_len": 1936,
+   "ref_len": 1784
+  },
+  "doro14_spread": {
+   "cls": "scanned",
+   "cer": 0.77141,
+   "cer_full": 0.9162,
+   "out_ref_rate": 0.07724,
+   "hyp_len": 1929,
+   "ref_len": 1623
+  },
+  "doro15_spread": {
+   "cls": "scanned",
+   "cer": 0.66554,
+   "cer_full": 0.69724,
+   "out_ref_rate": 0.08047,
+   "hyp_len": 1777,
+   "ref_len": 1483
+  },
+  "soil20_table": {
+   "cls": "native",
+   "cer": 0.66763,
+   "cer_full": 0.66763,
+   "out_ref_rate": 0.34425,
+   "hyp_len": 1069,
+   "ref_len": 689
+  },
+  "p14_native": {
+   "cls": "native",
+   "cer": 0.03861,
+   "cer_full": 0.03861,
+   "out_ref_rate": 0.01344,
+   "hyp_len": 1339,
+   "ref_len": 1321
+  }
+ }
+}

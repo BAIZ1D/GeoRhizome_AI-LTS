@@ -27,7 +27,8 @@ CER_CLASSES = ("picture_text", "scanned")
 
 
 def load_gates(path: Path = GATES_PATH, expected: str = GATES_SHA256) -> Dict[str, Any]:
-    raw = Path(path).read_bytes()
+    # normalise CRLF (Windows autocrlf checkout) so the hash is line-ending independent
+    raw = Path(path).read_bytes().replace(b"\r\n", b"\n")
     got = hashlib.sha256(raw).hexdigest()
     if got != expected:
         raise SystemExit(f"gates.json tampered (D12 locked): sha256 {got} != {expected}")

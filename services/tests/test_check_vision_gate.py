@@ -106,3 +106,9 @@ def test_cli_exit_codes(tmp_path):
     assert g.main(["--metrics", str(m)]) == 0
     m.write_text("\n".join(json.dumps(r) for r in [base(), row(loop=True)]))
     assert g.main(["--metrics", str(m)]) == 1
+
+
+def test_crlf_checkout_still_verifies(tmp_path):
+    p = tmp_path / "gates.json"
+    p.write_bytes(g.GATES_PATH.read_bytes().replace(b"\n", b"\r\n"))
+    assert g.load_gates(p)["locked"] is True

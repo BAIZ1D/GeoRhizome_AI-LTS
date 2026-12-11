@@ -112,7 +112,7 @@ def test_teardown_compose_down_and_listener_kills(tmp_path):
 
 
 def test_teardown_default_ports_constant():
-    assert tuple(gs.WATCHDOG_PORTS) == (8000, 8001, 8002, 8003, 8004)
+    assert tuple(gs.WATCHDOG_PORTS) == (8000, 8001, 8002, 8003, 8004, 8005)
     seen: List[int] = []
     gs.teardown("/nonexistent-gr-dir-for-test", runner=Runner(), killer=lambda p: [],
                 listeners_fn=lambda p: seen.append(p) or [], docker_fn=lambda n: None)

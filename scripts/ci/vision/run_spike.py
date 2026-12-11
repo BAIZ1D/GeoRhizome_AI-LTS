@@ -159,7 +159,7 @@ def decrypt_bundle(work: Path) -> Path:
     return dest
 
 
-# ---------------------------------------------------------------- memory sampling (no psutil)
+# ---------------------------------------------------------------- memory sampling
 def _win_peak_ws_mb(pid: int) -> float:
     import ctypes
     from ctypes import wintypes
@@ -601,7 +601,7 @@ def main() -> int:
             log(f"{name} not_evaluated ({row['reason']})")
             return
         t_start = time.monotonic()
-        srv = Server(exe, models[f"llm_{llm}"], models[mmproj_key], CFG["image_min_tokens"], imax, flags, outd)
+        srv = Server(exe, models[f"llm_{llm}"], models[mmproj_key], CFG["image_min_tokens"], imax, flags, work)
         try:
             ok, rows = run_variant(srv, name, items, samp, base, refs, doc, a.runner, out, calib,
                                    derived["max_minutes"], state)

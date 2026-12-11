@@ -104,6 +104,7 @@ const Workspace = {
     "queryRefusalResponse",
     "vectorSearchMode",
     "hybridSearch",
+    "imageUnderstanding",
   ],
 
   validations: {
@@ -183,6 +184,11 @@ const Workspace = {
       return value;
     },
     hybridSearch: (value) => {
+      if (value === true || value === "true") return true;
+      if (value === false || value === "false") return false;
+      return null;
+    },
+    imageUnderstanding: (value) => {
       if (value === true || value === "true") return true;
       if (value === false || value === "false") return false;
       return null;

@@ -48,3 +48,10 @@ def test_edge_prf():
     p, r, f = m.edge_prf([("A", "B"), ("B", "C")], [("A", "B"), ("C", "B")])
     assert p == 0.5 and r == 0.5 and f == 0.5
     assert m.edge_prf([("A", "B")], [])[:2] == (0.0, 0.0)
+
+
+def test_cer_cover_partial_reference():
+    assert m.cer_cover("あいう", "XXあいうYYY") == 0.0
+    assert abs(m.cer_cover("あいう", "XXあXうYYY") - 1 / 3) < 1e-9
+    assert m.cer_cover("あいう", "") == 1.0
+    assert m.cer("あいう", "XXあいうYYY") > 0.5  # full CER penalises the uncovered text

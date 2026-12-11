@@ -92,3 +92,21 @@ def edge_prf(ref_edges, hyp_edges) -> Tuple[float, float, float]:
     r = tp / len(ref) if ref else 0.0
     f1 = 2 * p * r / (p + r) if p + r else 0.0
     return p, r, f1
+
+
+def cer_cover(reference: str, hypothesis: str) -> float:
+    """Coverage CER: edit distance of the reference against the best-matching substring of the hypothesis.
+
+    For references that cover only part of a page (21-01 spread refs); extra hypothesis text outside the
+    matched window is free (hallucination is tracked separately by out_of_ref_rate). Sellers algorithm.
+    """
+    r, h = norm(reference), norm(hypothesis)
+    if not r:
+        return 0.0 if not h else 1.0
+    prev = [0] * (len(h) + 1)
+    for i, rc in enumerate(r, 1):
+        cur = [i] + [0] * len(h)
+        for j, hc in enumerate(h, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (rc != hc))
+        prev = cur
+    return min(prev) / len(r)

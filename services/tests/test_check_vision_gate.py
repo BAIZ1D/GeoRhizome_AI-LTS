@@ -110,5 +110,5 @@ def test_cli_exit_codes(tmp_path):
 
 def test_crlf_checkout_still_verifies(tmp_path):
     p = tmp_path / "gates.json"
-    p.write_bytes(g.GATES_PATH.read_bytes().replace(b"\n", b"\r\n"))
+    p.write_bytes(g.GATES_PATH.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert g.load_gates(p)["locked"] is True

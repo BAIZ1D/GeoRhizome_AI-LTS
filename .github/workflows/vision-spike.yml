@@ -13,6 +13,10 @@ on:
         description: "Also run the informational ubuntu-latest job"
         type: boolean
         default: false
+      run_spike:
+        description: "Re-run the (decided, ~2 h) spike job; the pipeline-check job always runs"
+        type: boolean
+        default: false
   push:
     branches:
       - ci/windows-e2e
@@ -22,6 +26,10 @@ on:
       - "ci-artifacts/vision/**"
       - "config/**"
       - "georhizome-ai-source/collector/utils/flowchart_edges.py"
+      - "georhizome-ai-source/collector/utils/markitdown_ocr_pipeline.py"
+      - "georhizome-ai-source/collector/utils/vision_client.py"
+      - "services/local_vision_server.py"
+      - "services/vision_state.py"
       - ".github/workflows/vision-spike.yml"
 
 permissions:
@@ -34,6 +42,8 @@ concurrency:
 jobs:
   spike:
     name: spike (${{ matrix.os }})
+    # The spike decision is final (21-SPIKE-DECISION.md): it only re-runs on explicit dispatch.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_spike
     runs-on: ${{ matrix.os }}
     # Budget (minutes): setup/downloads ~8 + 4 variants ~75-90 (wall_budget.max_minutes 150 truncates) +
     # drills ~10 + teardown 5 = ~120; 180 leaves margin. Hosted-runner cap is 360.
@@ -148,3 +158,103 @@ jobs:
         run: |
           echo "gate_rc=${gate_rc:-unset}"
           test "${gate_rc:-1}" = "0"
+
+  pipeline:
+    # Phase 21 plan 10: the shipped integration (collector pipeline + supervisor + real llama-server, vision on)
+    # against the encrypted pages. Gating on windows-2025; ubuntu is informational (dispatch include_ubuntu).
+    name: pipeline (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    continue-on-error: ${{ matrix.os != 'windows-2025' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.include_ubuntu) && '["windows-2025","ubuntu-latest"]' || '["windows-2025"]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      VISION_OUT: ${{ github.workspace }}/vision-out
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve work dir
+        run: echo "VISION_WORK=$RUNNER_TEMP/vision-pipeline" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Tesseract (Windows, choco, version pinned as in install.ps1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          choco install tesseract --version 5.5.3.20260724 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { choco install tesseract -y --no-progress }
+          $dir = Join-Path $env:ProgramFiles "Tesseract-OCR"
+          if (-not (Test-Path (Join-Path $dir "tesseract.exe"))) { throw "tesseract.exe not found in $dir" }
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
+
+      - name: Install Tesseract (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr
+
+      - name: Install pinned Python packages (collector + supervisor deps)
+        run: |
+          python -m pip install --quiet PyMuPDF==2.2 pymupdf4llm==2.2 pytesseract==0.3.13 pillow==13.0.0 \
+            "huggingface_hub==1.33.0" pyyaml pytest fastapi uvicorn pydantic psutil
+          python -c "import yaml, pymupdf, pymupdf4llm, pytesseract, fastapi, uvicorn, psutil; print('deps ok')"
+
+      - name: Script syntax and workflow YAML sanity
+        run: |
+          python -c "import ast;ast.parse(open('scripts/ci/vision/run_pipeline_check.py').read())"
+          python -c "import yaml;d=yaml.safe_load(open('.github/workflows/vision-spike.yml'));assert 'pipeline' in d['jobs']"
+
+      - name: Run pipeline check (decrypt, supervisor, collector vision on/off)
+        env:
+          PAGES_KEY: ${{ secrets.PAGES_KEY }}
+          RUNNER_LABEL: ${{ matrix.os }}
+        run: |
+          mkdir -p "$VISION_WORK" "$VISION_OUT"
+          set +e
+          python scripts/ci/vision/run_pipeline_check.py --workdir "$VISION_WORK" --out-dir "$VISION_OUT" --runner "$RUNNER_LABEL"
+          echo "pipeline_rc=$?" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Step summary (numeric rows only)
+        if: always()
+        run: |
+          {
+            echo "### Pipeline check (${{ matrix.os }})"
+            echo '```'
+            cat "$VISION_OUT/pipeline_metrics.jsonl" 2>/dev/null || echo "no metrics"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload metrics (numeric only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-metrics-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            vision-out/pipeline_metrics.jsonl
+            vision-out/pipeline_summary.json
+
+      - name: Delete decrypted plaintext and runtime files
+        if: always()
+        run: |
+          rm -rf "$VISION_WORK" || true
+          find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -name "*.progress" -delete 2>/dev/null || true
+          find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -type d -name custom-documents -prune -exec rm -rf {} + 2>/dev/null || true
+
+      - name: Fail job when a gating check failed (windows-2025 gating)
+        if: matrix.os == 'windows-2025'
+        run: |
+          echo "pipeline_rc=${pipeline_rc:-unset}"
+          test "${pipeline_rc:-1}" = "0"

@@ -503,7 +503,13 @@ def process_pdf(pdf_path: str, vision: bool = False, client: Any = None) -> str:
         try:
             page_md = pymupdf4llm.to_markdown(pdf_path, pages=[i], write_images=False, embed_images=False)
         except Exception:
-            page_md = ""
+            # pymupdf4llm's built-in OCR needs eng tessdata (installers ship jpn/jpn_vert only); retry
+            # without it so a text-layer page is not mistaken for a scanned one (VLM would be skipped).
+            try:
+                page_md = pymupdf4llm.to_markdown(
+                    pdf_path, pages=[i], write_images=False, embed_images=False, use_ocr=False)
+            except Exception:
+                page_md = ""
         finally:
             sys.stdout = old_stdout
 

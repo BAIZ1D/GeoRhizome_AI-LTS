@@ -18,6 +18,11 @@ const {
   restoreThinkOpen,
 } = require("../../helpers/llmReasoning");
 
+const {
+  ensureChatLlmAvailable,
+  isConnectionError,
+} = require("../../vision/chatReload");
+
 class GenericOpenAiLLM {
   constructor(embedder = null, modelPreference = null) {
     const { OpenAI: OpenAIApi } = require("openai");
@@ -296,18 +301,28 @@ class GenericOpenAiLLM {
     return sampling;
   }
 
+  // R1 (phase 21): when :8003 is unreachable the VLM may own the memory (clear unavailable
+  // message) or has just unloaded (lazy chat LLM reload). Healthy chats take the fast path.
+  async #createWithReload(params) {
+    try {
+      return await this.openai.chat.completions.create(params);
+    } catch (e) {
+      if (!isConnectionError(e)) throw e;
+      await ensureChatLlmAvailable();
+      return await this.openai.chat.completions.create(params);
+    }
+  }
+
   async getChatCompletion(messages = null, { temperature = 0.7 } = {}) {
     const result = await LLMPerformanceMonitor.measureAsyncFunction(
-      this.openai.chat.completions
-        .create({
-          model: this.model,
-          messages,
-          ...this.#pinnedSampling(temperature),
-          max_tokens: this.maxTokens,
-        })
-        .catch((e) => {
-          throw new Error(e.message);
-        })
+      this.#createWithReload({
+        model: this.model,
+        messages,
+        ...this.#pinnedSampling(temperature),
+        max_tokens: this.maxTokens,
+      }).catch((e) => {
+        throw new Error(e.message);
+      })
     );
 
     if (
@@ -338,7 +353,7 @@ class GenericOpenAiLLM {
 
   async streamGetChatCompletion(messages = null, { temperature = 0.7 } = {}) {
     const measuredStreamRequest = await LLMPerformanceMonitor.measureStream({
-      func: this.openai.chat.completions.create({
+      func: this.#createWithReload({
         model: this.model,
         stream: true,
         messages,

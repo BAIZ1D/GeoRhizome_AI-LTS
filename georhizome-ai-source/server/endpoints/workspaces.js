@@ -121,7 +121,7 @@ function workspaceEndpoints(app) {
 
   app.get(
     "/workspace/:slug/upload-progress",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexUserRoleValid([ROLES.all])],
     async function (request, response) {
       try {
         const { filename } = request.query;

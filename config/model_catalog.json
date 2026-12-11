@@ -121,5 +121,26 @@
       "Takenoko12345678/Qwen3.5-0.8B-Japanese-SFT-v2-GGUF",
       "Qwen2.5-1.5B-Instruct-Q3_K_M.gguf"
     ]
-  }
+  },
+  "vision": [
+    {
+      "name": "Qwen3-VL 2B Instruct (picture text/description)",
+      "repo_id": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+      "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+      "use_case": "vision",
+      "description": "Upload-time picture reader (llama.cpp mtmd, lazy on :8005). Q8_0 LLM + Q8_0 mmproj, both required.",
+      "default_quant": "Q8_0",
+      "files": {
+        "llm": {
+          "name": "Qwen3VL-2B-Instruct-Q8_0.gguf",
+          "sha256": "1e8db19207c8ce0733ddd78c2eff8a9e22c27c82f4443df94c25792ed8fe04f2"
+        },
+        "mmproj": {
+          "name": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+          "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+        }
+      },
+      "license": "apache-2.0"
+    }
+  ]
 }

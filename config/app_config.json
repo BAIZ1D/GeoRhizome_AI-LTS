@@ -186,6 +186,98 @@
     "storage_method": "column_scan"
   },
   "vision": {
+    "enabled": true,
+    "model_name": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+    "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+    "quant": {
+      "llm": "Q8_0",
+      "mmproj": "Q8_0"
+    },
+    "llm_file": "Qwen3VL-2B-Instruct-Q8_0.gguf",
+    "llm_sha256": "1e8db19207c8ce0733ddd78c2eff8a9e22c27c82f4443df94c25792ed8fe04f2",
+    "mmproj_file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+    "mmproj_sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+    "llama_cpp_tag": "b12977",
+    "llama_cpp_asset_sha256": {
+      "windows": "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8",
+      "macos_arm64": "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
+      "linux_x64": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b"
+    },
+    "port": 8005,
+    "internal_port_offset": 100,
+    "base_url": "http://host.docker.internal:8005",
+    "binary_dir": "~/.georhizome/source/bin/llama.cpp",
+    "models_dir": "~/.georhizome/storage/models",
+    "ctx": 4096,
+    "threads": 4,
+    "parallel": 1,
+    "cache_ram": 0,
+    "health_timeout_s": 300,
+    "image_min_tokens": 1024,
+    "image_max_tokens": 2048,
+    "dpi": 200,
+    "max_pixels": 50000000,
+    "small_raster": {
+      "skip_max_side_px": 64,
+      "upscale_min_short_side_px": 150
+    },
+    "min_area_ratio": 0.02,
+    "timeout_ms": 110000,
+    "cold_timeout_ms": 300000,
+    "overall_timeout_ms": 900000,
+    "idle_unload_seconds": 60,
+    "sampling": {
+      "temperature": 0,
+      "repeat_penalty": 1.05,
+      "top_k": 20,
+      "top_p": 0.8,
+      "cache_prompt": false
+    },
+    "retry_sampling": {
+      "temperature": 0.3,
+      "repeat_penalty": 1.15
+    },
+    "max_tokens": {
+      "text": 512,
+      "photo": 160
+    },
+    "prompts": {
+      "ja": {
+        "text": "この画像に含まれる文字をすべて書き起こしてください。縦書きの部分は右の列から左の列へ、各列を上から下へ読んでください。読み順を保ち、説明や前置きは付けず、書き起こした本文のみを出力してください。",
+        "photo": "この画像を日本語で2文以内で説明してください。画像内に文字があれば、その文字も書き起こしてください。"
+      }
+    },
+    "loop_guard": [
+      {
+        "min_repeat_len": 2,
+        "max_repeat_len": 8,
+        "min_repeats": 5
+      },
+      {
+        "min_repeat_len": 9,
+        "max_repeat_len": 80,
+        "min_repeats": 3
+      }
+    ],
+    "busy_marker_path": "~/.georhizome/storage/vision.busy",
+    "busy_marker_stale_seconds": 60,
+    "peers_unload": [
+      8000,
+      8001,
+      8003
+    ],
+    "verification": {
+      "off_charset_max": 0.02,
+      "max_chars_per_100px2": 0.2,
+      "photo_max_chars": 400,
+      "photo_max_chars_calibrated": false
+    },
+    "kind_classification": {
+      "photo_max_text_overlap": 0.1,
+      "min_text_overlap_for_text": 0.5,
+      "photo_min_color_variance": 200.0
+    },
+    "flowchart_edge_source": "geometry",
     "flowchart_edges": {
       "snap_tolerance_pt": 3.0,
       "max_drawings": 5000,

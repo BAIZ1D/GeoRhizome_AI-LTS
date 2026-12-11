@@ -49,10 +49,12 @@ jobs:
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
-      VISION_WORK: ${{ runner.temp }}/vision
       VISION_OUT: ${{ github.workspace }}/vision-out
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve work dir
+        run: echo "VISION_WORK=$RUNNER_TEMP/vision" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:

@@ -20,11 +20,12 @@ import uvicorn
 sys.path.insert(0, os.path.dirname(__file__))
 from hwfit.hardware import detect_system
 from hwfit.fit import rank_models, analyze_model
-from core.platform_compat import kill_process_tree, pid_alive, kill_port_listeners, detached_popen_kwargs
+from core.platform_compat import IS_WINDOWS, kill_process_tree, pid_alive, kill_port_listeners, detached_popen_kwargs
 from core.config_io import CONFIG_LOCK, atomic_write_json, get_config_dir, read_json
 from core import model_defaults, ram_profile
 import reranker_state
 import sparse_state
+import vision_state
 
 CONFIG_DIR = get_config_dir()
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -173,7 +174,10 @@ def save_active_state():
     try:
         with CONFIG_LOCK:
             data = {
-                cat: {k: v for k, v in info.items() if k != "alive"}
+                cat: {
+                    k: v for k, v in info.items()
+                    if k != "alive" and not (cat == "vision" and k in VISION_EPHEMERAL_KEYS)
+                }
                 for cat, info in ACTIVE_PROCESSES.items()
                 if isinstance(info, dict)
             }
@@ -211,6 +215,124 @@ def _check_sparse_model(requested: Optional[str], settings: Dict[str, Any]) -> s
     if requested and requested != configured:
         raise HTTPException(status_code=400, detail=f"unsupported sparse model id: {requested}")
     return configured
+
+# The vision supervisor pid lives in memory only: never persisted to active_models.json.
+VISION_EPHEMERAL_KEYS = ("pid", "start_time", "alive")
+VISION_PROC: Dict[str, Any] = {}
+
+
+def _vision_cfg() -> Dict[str, Any]:
+    try:
+        return vision_state.load_vision_config(CONFIG_DIR)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"vision config unavailable: {e}")
+
+
+def _check_vision_model(requested: Optional[str], cfg: Dict[str, Any]) -> str:
+    """Only the configured vision model id is accepted; empty keeps the configured one."""
+    configured = cfg["model_name"]
+    if requested and requested != configured:
+        raise HTTPException(status_code=400, detail=f"unsupported vision model id: {requested}")
+    return configured
+
+
+def _vision_catalog_entry() -> Dict[str, Any]:
+    try:
+        items = read_json(CATALOG_PATH).get("vision") or []
+    except Exception:
+        items = []
+    return items[0] if items else {}
+
+
+def _vision_files(cfg: Dict[str, Any]) -> List[Dict[str, str]]:
+    """[{name, sha256}] for the LLM and mmproj; sha256 from the catalog entry (empty = unpinned)."""
+    entry_files = (_vision_catalog_entry().get("files") or {})
+    out = []
+    for key, cfg_key in (("llm", "llm_file"), ("mmproj", "mmproj_file")):
+        meta = entry_files.get(key) or {}
+        out.append({"name": cfg[cfg_key], "sha256": str(meta.get("sha256") or cfg.get(f"{key}_sha256") or "")})
+    return out
+
+
+def _vision_models_dir(cfg: Dict[str, Any]) -> str:
+    return os.path.expanduser(str(cfg["models_dir"]))
+
+
+def _vision_binary_present(cfg: Dict[str, Any]) -> bool:
+    name = "llama-server.exe" if IS_WINDOWS else "llama-server"
+    if os.path.isfile(os.path.join(os.path.expanduser(str(cfg["binary_dir"])), name)):
+        return True
+    try:
+        from core.platform_compat import which_tool
+        return bool(which_tool("llama-server"))
+    except Exception:
+        return False
+
+
+def _vision_files_present(cfg: Dict[str, Any]) -> bool:
+    d = _vision_models_dir(cfg)
+    return all(os.path.isfile(os.path.join(d, f["name"])) for f in _vision_files(cfg))
+
+
+def _sha256_of(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _refresh_vision_state() -> None:
+    """In-memory vision entry from active_models.json (config fallback); never carries a pid."""
+    with CONFIG_LOCK:
+        entry = dict(read_json(ACTIVE_MODELS_STATE_PATH).get("vision") or {})
+    if not entry.get("model_id"):
+        cfg = _vision_cfg()
+        entry = {"model_id": cfg["model_name"], "name": cfg["model_name"], "port": cfg["port"], "enabled": bool(cfg.get("enabled", True))}
+    for k in VISION_EPHEMERAL_KEYS:
+        entry.pop(k, None)
+    ACTIVE_PROCESSES["vision"] = entry
+
+
+def _vision_service_state(cfg: Dict[str, Any]) -> Optional[str]:
+    """Best-effort supervisor state (unloaded|loading|loaded|missing_vcredist...), None if unreachable."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(cfg['port'])}/health", timeout=1.0) as r:
+            return str((json.loads(r.read().decode("utf-8")) or {}).get("state") or "")
+    except Exception:
+        return None
+
+
+def _vision_download_task(job_id: str, cfg: Dict[str, Any]) -> None:
+    """Fetch LLM + mmproj at the pinned revision, verify per-file sha256 (mismatch -> error, file removed)."""
+    job = DOWNLOAD_JOBS[job_id]
+    try:
+        from huggingface_hub import hf_hub_download
+        dest = _vision_models_dir(cfg)
+        os.makedirs(dest, exist_ok=True)
+        files = _vision_files(cfg)
+        for i, f in enumerate(files):
+            job["message"] = f"Downloading {f['name']} ({i + 1}/{len(files)})..."
+            hf_hub_download(repo_id=cfg["model_name"], filename=f["name"], revision=cfg.get("revision") or _vision_catalog_entry().get("revision"), local_dir=dest)
+            target = os.path.join(dest, f["name"])
+            if f["sha256"]:
+                got = _sha256_of(target)
+                if got != f["sha256"]:
+                    try:
+                        os.remove(target)
+                    except OSError:
+                        pass
+                    raise ValueError(f"sha256 mismatch for {f['name']}: expected {f['sha256']}, got {got}")
+            job["progress"] = int(100 * (i + 1) / len(files))
+        job["status"] = "complete"
+        job["progress"] = 100
+        job["message"] = "Download complete!"
+    except Exception as e:
+        print(f"[HardwareServer] Vision download error: {e}")
+        job["status"] = "error"
+        job["message"] = str(e)
 
 def _active_model_id(cat: str) -> Optional[str]:
     info = ACTIVE_PROCESSES.get(cat) or {}
@@ -479,13 +601,34 @@ def get_catalog(
         annotated_categories = {}
 
         # Categories mapping
-        valid_cats = ["generative", "embedding", "reranker", "sparse"]
+        valid_cats = ["generative", "embedding", "reranker", "sparse", "vision"]
         if category and category.lower() in valid_cats:
             categories_to_process = [category.lower()]
         else:
             categories_to_process = valid_cats
 
         for cat in categories_to_process:
+            if cat == "vision":
+                # Vision: only the pinned catalog entry; no ranking or live HF search.
+                vcfg = _vision_cfg()
+                annotated_categories[cat] = [{
+                    "name": item.get("name"),
+                    "repo_id": item.get("repo_id"),
+                    "revision": item.get("revision"),
+                    "provider": "HuggingFace",
+                    "use_case": "vision",
+                    "quant": item.get("default_quant", "Q8_0"),
+                    "size_bytes": item.get("size_bytes"),
+                    "fit_badge": "good",
+                    "run_mode": "cpu",
+                    "description": item.get("description", ""),
+                    "license": item.get("license"),
+                    "active": _active_model_id("vision") == item.get("repo_id"),
+                    "files_present": _vision_files_present(vcfg),
+                    "binary_present": _vision_binary_present(vcfg),
+                    "gguf_sources": [],
+                } for item in local_catalog.get("vision", [])]
+                continue
             if cat == "sparse":
                 # Sparse: only the configured/catalog model, no ranking or live HF search.
                 sp_items = []
@@ -718,7 +861,12 @@ def hf_files(repo_id: str = Query(...)):
 def download_model(req: DownloadRequest, bg_tasks: BackgroundTasks):
     """Initiate 1-click model download."""
     sparse_cfg = None
-    if (req.category or "").lower() == "sparse":
+    vision_cfg = None
+    if (req.category or "").lower() == "vision":
+        vision_cfg = _vision_cfg()
+        _check_vision_model(req.repo_id or req.model_id, vision_cfg)
+        req.repo_id = vision_cfg["model_name"]
+    elif (req.category or "").lower() == "sparse":
         sparse_cfg = _sparse_settings_or_400()
         _check_sparse_model(req.repo_id or req.model_id, sparse_cfg)
         req.repo_id = sparse_cfg["model_name"]
@@ -768,6 +916,9 @@ def download_model(req: DownloadRequest, bg_tasks: BackgroundTasks):
         finally:
             ACTIVE_DOWNLOAD_STATE["is_downloading"] = False
 
+    if vision_cfg:
+        bg_tasks.add_task(_vision_download_task, job_id, vision_cfg)
+        return {"status": "started", "job_id": job_id}
     bg_tasks.add_task(_async_sparse_download if sparse_cfg else _async_download)
     return {"status": "started", "job_id": job_id}
 
@@ -777,6 +928,33 @@ ACTIVE_DOWNLOAD_STATE = {"is_downloading": False, "filename": "", "target_model"
 def serve_model(req: ServeRequest, background_tasks: BackgroundTasks):
     """1-Click Onload model into local server."""
     cat = req.category.lower()
+
+    if cat == "vision":
+        cfg = _vision_cfg()
+        _check_vision_model(req.model_id or req.repo_id, cfg)
+        port = int(cfg["port"])
+        try:
+            kill_port_listeners(port)
+        except Exception as e:
+            print(f"[HardwareServer] vision port teardown failed: {e}")
+        # Starts the lazy supervisor only; the VLM itself loads on the first picture.
+        # `enabled` stays whatever the user configured (global default for the workspace toggle).
+        model_id = vision_state.sync_vision_state(CONFIG_DIR, bool(cfg.get("enabled", True)), cfg["model_name"])
+        vision_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "local_vision_server.py"))
+        try:
+            p = subprocess.Popen([sys.executable, vision_script], **detached_popen_kwargs())
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"failed to start vision server: {e}")
+        VISION_PROC.update({"pid": p.pid, "start_time": time.time()})
+        _refresh_vision_state()
+        save_active_state()
+        return {
+            "status": "ok",
+            "message": f"Successfully started vision supervisor ({model_id}) on port {port}; the model loads lazily.",
+            "pid": p.pid,
+            "binary_present": _vision_binary_present(cfg),
+            "files_present": _vision_files_present(cfg),
+        }
 
     if cat == "sparse":
         cfg = _sparse_settings_or_400()
@@ -1075,6 +1253,23 @@ def offload_model(req: OffloadRequest):
     """1-Click Offload model to free VRAM/RAM immediately."""
     cat = req.category.lower()
 
+    if cat == "vision":
+        cfg = _vision_cfg()
+        try:
+            kill_port_listeners(int(cfg["port"]))
+        except Exception as e:
+            print(f"[HardwareServer] vision port teardown failed: {e}")
+        VISION_PROC.clear()
+        # The supervisor owns the internal llama-server child; stop it too (offset port).
+        try:
+            kill_port_listeners(int(cfg["port"]) + int(cfg["internal_port_offset"]))
+        except Exception as e:
+            print(f"[HardwareServer] vision internal port teardown failed: {e}")
+        vision_state.sync_vision_state(CONFIG_DIR, bool(cfg.get("enabled", True)), "")
+        _refresh_vision_state()
+        save_active_state()
+        return {"status": "ok", "message": f"Successfully offloaded vision supervisor from port {cfg['port']} and reclaimed RAM."}
+
     if cat == "sparse":
         cfg = _sparse_settings_or_400()
         try:
@@ -1270,10 +1465,15 @@ def is_port_active(port: Optional[int]) -> bool:
 def hardware_status():
     """Get active processes and background download jobs."""
     active_summary = {}
+    if "vision" not in ACTIVE_PROCESSES:
+        try:
+            _refresh_vision_state()
+        except Exception:
+            pass
     for cat, info in ACTIVE_PROCESSES.items():
         mid = info.get("model_id") or LEGACY_SENTINEL
         enabled = info.get("enabled") is not False
-        pid = info.get("pid")
+        pid = VISION_PROC.get("pid") if cat == "vision" else info.get("pid")
         port = info.get("port")
         is_alive = bool(
             mid != LEGACY_SENTINEL
@@ -1289,6 +1489,17 @@ def hardware_status():
         }
         if cat == "sparse":
             entry["enabled"] = enabled
+        if cat == "vision":
+            try:
+                vcfg = _vision_cfg()
+                entry.update({
+                    "enabled": enabled,
+                    "binary_present": _vision_binary_present(vcfg),
+                    "files_present": _vision_files_present(vcfg),
+                    "state": _vision_service_state(vcfg) if is_alive else None,
+                })
+            except Exception:
+                entry["enabled"] = enabled
         if cat == "reranker":
             entry["enabled"] = enabled
             if not enabled:

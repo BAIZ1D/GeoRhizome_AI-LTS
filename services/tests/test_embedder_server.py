@@ -312,3 +312,46 @@ def test_constructor_gets_revision_only_for_default(srv, monkeypatch):
     eng._new_model("cpu")
     assert seen[0] == ("org/m", {"revision": "abc123"})
     assert seen[1] == ("swapped/m", {})
+
+
+def _set_marker(cfg_dir, marker, stale=60):
+    p = os.path.join(cfg_dir, "app_config.json")
+    cfg = json.load(open(p, encoding="utf-8"))
+    cfg.setdefault("vision", {}).update({"busy_marker_path": str(marker), "busy_marker_stale_seconds": stale})
+    json.dump(cfg, open(p, "w", encoding="utf-8"))
+
+
+def test_unload_endpoint_releases_and_lazy_reloads(srv):
+    with TestClient(srv.app) as c:
+        assert c.post("/unload").json() == {"unloaded": False}  # nothing loaded: no-op
+        assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200
+        assert c.post("/unload").json() == {"unloaded": True}
+        assert c.get("/health").json()["state"] == "unloaded"
+        assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200
+    assert len(FakeST.instances) == 2
+
+
+def test_vision_busy_refuses_lazy_reload(srv, tmp_config_dir, tmp_path):
+    from core import vision_busy
+
+    marker = tmp_path / "vision.busy"
+    _set_marker(tmp_config_dir, marker)
+    vision_busy.mark_busy(str(marker))
+    with TestClient(srv.app) as c:
+        r = c.post("/v1/embeddings", json={"input": "x"})
+        assert r.status_code == 503 and r.json() == {"error": "vision_busy"}
+        assert "retry-after" in {k.lower() for k in r.headers}
+        assert FakeST.instances == []
+        # stale marker is ignored
+        old = time.time() - 600
+        os.utime(marker, (old, old))
+        assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200
+        # already loaded: busy marker does not block serving
+        vision_busy.mark_busy(str(marker))
+        assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200
+
+
+def test_no_marker_behaviour_unchanged(srv, tmp_config_dir, tmp_path):
+    _set_marker(tmp_config_dir, tmp_path / "absent.busy")
+    with TestClient(srv.app) as c:
+        assert c.post("/v1/embeddings", json={"input": "x"}).status_code == 200

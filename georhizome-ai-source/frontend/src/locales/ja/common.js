@@ -179,6 +179,10 @@ const TRANSLATIONS = {
     },
   },
   chat: {
+    attachment: {
+      vlmWorking:
+        "添付ファイルの画像・図を読み取り中です…（{{current}}/{{total}} ページ）",
+    },
     llm: {
       title: "ワークスペースLLMプロバイダー",
       description:
@@ -1671,6 +1675,12 @@ const TRANSLATIONS = {
   },
   upload: {
     progress: {
+      ocr: "ページ {{current}}/{{total}} を解析中（文字認識）",
+      page: "ページ {{current}}/{{total}} を解析中",
+      vlm: "ページ {{current}}/{{total}} を解析中（図・画像の理解 {{vlmK}}/{{vlmN}}）",
+      vlmLoad: "画像理解モデルを読み込み中…（初回は時間がかかります）",
+      vlmUnload: "画像理解を終了し、メモリを解放しています…",
+      vlmFallback: "画像理解を使用できないため、通常の文字認識で続行します",
       parsing: "ページ {{current}}/{{total}} を解析中... (Tesseract OCR)",
       convert: "PDF を Markdown に変換中（OCR）…",
       dense: "密ベクトル: {{current}} / {{total}} チャンク",

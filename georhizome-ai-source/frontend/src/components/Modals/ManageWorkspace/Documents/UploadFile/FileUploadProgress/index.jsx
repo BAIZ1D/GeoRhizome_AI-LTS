@@ -5,6 +5,7 @@ import Workspace from "../../../../../../models/workspace";
 import { humanFileSize, milliToHms } from "../../../../../../utils/numbers";
 import { useTranslation } from "react-i18next";
 import SparseProgressBar from "../../../../../SparseProgressBar";
+import { formatProgress } from "../../../../../../utils/uploadProgress.mjs";
 
 const STAGES = ["convert", "dense", "sparse"];
 
@@ -124,18 +125,8 @@ function FileUploadProgressComponent({
               )
             );
           }
-          if (next === "convert" && data.message) {
-            const parseMatch = data.message.match(
-              /Parsing page (\d+) of (\d+)\.\.\. \(Tesseract OCR\)/
-            );
-            setOcrMessage(
-              parseMatch
-                ? t("upload.progress.parsing", {
-                    current: parseMatch[1],
-                    total: parseMatch[2],
-                  })
-                : ""
-            );
+          if (next === "convert") {
+            setOcrMessage(formatProgress(data, t));
           }
         } catch {}
       }, 1500);

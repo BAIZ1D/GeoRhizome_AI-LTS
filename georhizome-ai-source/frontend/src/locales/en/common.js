@@ -121,6 +121,11 @@ const TRANSLATIONS = {
     description:
       "When on, combines semantic and keyword search, then reranks with Ruri. Every answer will be slower.",
   },
+  imageUnderstanding: {
+    title: "Image understanding",
+    description:
+      "Read text in pictures and figures embedded in PDFs so they become searchable (scanned pages keep standard text recognition). Uploads will be slower.",
+  },
   login: {
     "multi-user": {
       welcome: "Welcome",

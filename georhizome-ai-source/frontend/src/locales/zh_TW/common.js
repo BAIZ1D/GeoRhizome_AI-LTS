@@ -107,6 +107,11 @@ const TRANSLATIONS = {
     },
     "scheduled-jobs": "預約排定的工作",
   },
+  imageUnderstanding: {
+    title: "Image understanding",
+    description:
+      "Read text in pictures and figures embedded in PDFs so they become searchable (scanned pages keep standard text recognition). Uploads will be slower.",
+  },
   login: {
     "multi-user": {
       welcome: "歡迎使用",

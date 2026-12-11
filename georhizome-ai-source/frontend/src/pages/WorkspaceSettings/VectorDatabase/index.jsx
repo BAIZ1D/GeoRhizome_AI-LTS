@@ -9,6 +9,7 @@ import ResetDatabase from "./ResetDatabase";
 import VectorCount from "./VectorCount";
 import VectorSearchMode from "./VectorSearchMode";
 import HybridSearch from "./HybridSearch";
+import ImageUnderstanding from "./ImageUnderstanding";
 import SparseRebuild from "./SparseRebuild";
 import CTAButton from "@/components/lib/CTAButton";
 
@@ -57,6 +58,10 @@ export default function VectorDatabase({ workspace }) {
         </div>
         <VectorSearchMode workspace={workspace} setHasChanges={setHasChanges} />
         <HybridSearch workspace={workspace} setHasChanges={setHasChanges} />
+        <ImageUnderstanding
+          workspace={workspace}
+          setHasChanges={setHasChanges}
+        />
         <MaxContextSnippets
           workspace={workspace}
           setHasChanges={setHasChanges}

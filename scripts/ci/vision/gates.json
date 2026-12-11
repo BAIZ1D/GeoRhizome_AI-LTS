@@ -1,11 +1,19 @@
 {
   "locked": true,
-  "note": "D12 LOCKED. Never edit to pass; check_vision_gate.py verifies the SHA-256 of this file.",
+  "note": "D12 LOCKED values; scope narrowed to pictures by user decision D18 (2026-12-11). Thresholds unchanged. Never edit to pass; check_vision_gate.py verifies the SHA-256 of this file.",
   "runner": "windows-2025",
   "cer_reduction_min": 0.3,
   "out_of_ref_max": 0.05,
   "p95_seconds_max": 90,
   "peak_rss_gb_max": 4.0,
   "loop_flagged_max": 0,
-  "native_text_regression": 0
+  "native_text_regression": 0,
+  "gated_classes": [
+    "picture_text"
+  ],
+  "informational_classes": [
+    "scanned",
+    "scanned_tile",
+    "flowchart"
+  ]
 }

@@ -36,6 +36,8 @@ echo [INFO] Starting Local Reranker Server (Port 8001)... log: %LOGS%\reranker.l
 start "" /b "%PY%" "%SRC%\services\local_reranker_server.py" > "%LOGS%\reranker.log" 2>&1
 echo [INFO] Starting Local Sparse Server (Port 8004)... log: %LOGS%\sparse.log
 start "" /b "%PY%" "%SRC%\services\local_sparse_server.py" > "%LOGS%\sparse.log" 2>&1
+echo [INFO] Starting Local Vision Supervisor (Port 8005, lazy: no model at launch)... log: %LOGS%\vision.log
+start "" /b "%PY%" "%SRC%\services\local_vision_server.py" > "%LOGS%\vision.log" 2>&1
 echo [INFO] Starting Hardware ^& Model Hub Server (Port 8002)... log: %LOGS%\hardware.log
 start "" /b "%PY%" "%SRC%\services\hardware_server.py" > "%LOGS%\hardware.log" 2>&1
 
@@ -130,7 +132,9 @@ del /q "%GR%\stop.flag" >nul 2>&1
 :shutdown
 echo [INFO] GeoRhizome AI をシャットダウンしています...
 if not defined GR_CI docker compose down >> "%LOGS%\docker.log" 2>&1
-for %%P in (8000 8001 8002 8003 8004) do call :kill_port %%P
+for %%P in (8000 8001 8002 8003 8004 8005) do call :kill_port %%P
+rem Vision supervisor's llama-server child (vision.port + vision.internal_port_offset)
+call :kill_port 8105
 rem Tell the watchdog the normal teardown ran (it exits without a second teardown).
 echo.>"%GR%\shutdown.done"
 echo [SUCCESS] システムのシャットダウンが完了しました。

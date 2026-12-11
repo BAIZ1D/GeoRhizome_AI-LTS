@@ -5,8 +5,11 @@
 set -eo pipefail
 
 fail() { echo "[ERROR] $*" >&2; exit 1; }
-# Downloads never hang: abort a stalled transfer (<1 KB/s for 60 s), retry 3 times.
-CURL_DL=(curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors)
+# Time-boxed, retried download to a file (never piped into tar: a retry mid-stream would corrupt it).
+# Aborts a stalled transfer (<1 KB/s for 60 s) and caps each attempt at 900 s; 3 retries.
+CURL_DL() { # CURL_DL <url> <out-file>
+    curl -fsSL --connect-timeout 20 --max-time 900 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors -o "$2" "$1"
+}
 trap 'echo "[ERROR] インストールが失敗しました (line $LINENO)。上記のエラー出力を確認してください。" >&2' ERR
 
 echo "============================================================"
@@ -53,7 +56,7 @@ SRC_URL="${GR_SOURCE_URL:-https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/
 if [ -f "$SRC_URL" ]; then
     tar -xzf "$SRC_URL" -C "$SOURCE_DIR" --strip-components=1
 else
-    "${CURL_DL[@]}" -o "$INSTALL_DIR/source.tar.gz" "$SRC_URL" || fail "ソースコードのダウンロードに失敗しました。"
+    CURL_DL "$SRC_URL" "$INSTALL_DIR/source.tar.gz" || fail "ソースコードのダウンロードに失敗しました。"
     tar -xzf "$INSTALL_DIR/source.tar.gz" -C "$SOURCE_DIR" --strip-components=1
     rm -f "$INSTALL_DIR/source.tar.gz"
 fi
@@ -131,7 +134,7 @@ for TD_NAME in jpn.traineddata jpn_vert.traineddata; do
     TD_DEST="$TESSDATA_DIR/$TD_NAME"
     TD_SHA="$(tessdata_sha "$TD_NAME")"
     if ! sha_ok "$TD_DEST" "$TD_SHA"; then
-        "${CURL_DL[@]}" -o "$TD_DEST" "$TESSDATA_BASE/$TD_NAME" || { rm -f "$TD_DEST"; fail "$TD_NAME のダウンロードに失敗しました。"; }
+        CURL_DL "$TESSDATA_BASE/$TD_NAME" "$TD_DEST" || { rm -f "$TD_DEST"; fail "$TD_NAME のダウンロードに失敗しました。"; }
         if ! sha_ok "$TD_DEST" "$TD_SHA"; then
             rm -f "$TD_DEST"
             fail "$TD_NAME の SHA256 が一致しません。"
@@ -152,9 +155,24 @@ SERVER_ENV="$SOURCE_DIR/georhizome-ai-source/server/.env"
 "$VENV_PYTHON" "$HELPER" write-env --env "$SERVER_ENV"
 "$VENV_PYTHON" "$HELPER" migrate --env "$SERVER_ENV"
 
-# 9. Default models: LLM GGUF -> storage/models, embedder + reranker -> default HF cache
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "[INFO] CI 環境のため、画像理解 (vision) モデルと llama.cpp の取得はスキップされます。"
+fi
+
+# 9. Default models: LLM GGUF -> storage/models, embedder + reranker -> default HF cache.
+# The helper also fetches the optional vision model + llama.cpp macos-arm64 (Metal) build: warn-only,
+# exit 0 on failure, skipped when CI / GITHUB_ACTIONS is set. Only the core models are fatal (3 tries).
 echo "[STEP] デフォルトのAIモデルをダウンロードしています (初期化用)..."
-"$VENV_PYTHON" "$SOURCE_DIR/installers/georhizome_setup.py" download --models-dir "$MODELS_DIR" || { echo "[ERROR] モデルのダウンロードに失敗しました"; exit 1; }
+DL_OK=0
+for attempt in 1 2 3; do
+    if "$VENV_PYTHON" "$SOURCE_DIR/installers/georhizome_setup.py" download --models-dir "$MODELS_DIR"; then
+        DL_OK=1
+        break
+    fi
+    echo "[WARN] モデルのダウンロードを再試行します ($attempt/3)"
+    sleep 5
+done
+[ "$DL_OK" = "1" ] || { echo "[ERROR] モデルのダウンロードに失敗しました"; exit 1; }
 
 # 10. Launcher + OTA updater
 cp "$SOURCE_DIR/installers/start_georhizome.command" "$INSTALL_DIR/start_georhizome.command"
@@ -165,6 +183,9 @@ cat << 'EOF_UPDATE' > "$INSTALL_DIR/update_georhizome.command"
 set -eo pipefail
 trap 'echo "[ERROR] アップデートに失敗しました (line $LINENO)。" >&2; sleep 10' ERR
 GR="$HOME/.georhizome"
+CURL_DL() { # CURL_DL <url> <out-file>: time-boxed, 3 retries, file (not pipe)
+    curl -fsSL --connect-timeout 20 --max-time 900 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors -o "$2" "$1"
+}
 echo "------------------------------------------------------------"
 echo "[INFO] GeoRhizome AI のアップデートを確認しています..."
 cd "$GR"
@@ -173,7 +194,7 @@ SRC_URL="$(cat "$GR/source_url" 2>/dev/null || echo https://api.github.com/repos
 if [ -f "$SRC_URL" ]; then
     tar -xzf "$SRC_URL" -C "$GR/source" --strip-components=1
 else
-    curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors -o "$GR/source.tar.gz" "$SRC_URL"
+    CURL_DL "$SRC_URL" "$GR/source.tar.gz"
     tar -xzf "$GR/source.tar.gz" -C "$GR/source" --strip-components=1
     rm -f "$GR/source.tar.gz"
 fi
@@ -182,6 +203,7 @@ cp "$GR/source/installers/georhizome-compose.yml" "$GR/docker-compose.yml"
 docker compose pull
 cp "$GR/source/installers/start_georhizome.command" "$GR/start_georhizome.command"
 chmod +x "$GR/start_georhizome.command"
+# Also refreshes the optional vision model + llama.cpp (warn-only, exit 0 on failure).
 "$GR/source/.venv/bin/python3" "$GR/source/installers/georhizome_setup.py" download --models-dir "$GR/storage/models" || { echo "[ERROR] model download failed"; exit 1; }
 "$GR/source/.venv/bin/python3" "$GR/source/installers/georhizome_setup.py" migrate --env "$GR/source/georhizome-ai-source/server/.env"
 echo ""

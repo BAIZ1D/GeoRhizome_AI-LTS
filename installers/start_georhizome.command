@@ -29,7 +29,7 @@ cleanup() {
     trap '' HUP TERM INT
     echo "[INFO] GeoRhizome AI をシャットダウンしています..."
     docker compose down >> "$LOG_DIR/docker.log" 2>&1
-    # Kills only LISTENING owners of 8000-8004 (no broad process-name match).
+    # Kills only LISTENING owners of 8000-8005 (no broad process-name match).
     "$VENV_PYTHON" "$HELPER" teardown --gr "$GR"
     : > "$GR/shutdown.done"
     echo "[SUCCESS] シャットダウンが完了しました。"
@@ -52,6 +52,8 @@ nohup "$VENV_PYTHON" "$SRC/services/local_bge_server.py" > "$LOG_DIR/bge.log" 2>
 nohup "$VENV_PYTHON" "$SRC/services/local_reranker_server.py" > "$LOG_DIR/reranker.log" 2>&1 &
 # Sparse encoder on port 8004 (lazy-load, no model resident at launch)
 nohup "$VENV_PYTHON" "$SRC/services/local_sparse_server.py" > "$LOG_DIR/sparse.log" 2>&1 &
+# Vision supervisor on port 8005 (lazy: starts llama-server only while a picture is read, no model at launch)
+nohup "$VENV_PYTHON" "$SRC/services/local_vision_server.py" > "$LOG_DIR/vision.log" 2>&1 &
 nohup "$VENV_PYTHON" "$SRC/services/hardware_server.py" > "$LOG_DIR/hardware.log" 2>&1 &
 
 # Chat LLM on port 8003 (model named in config)

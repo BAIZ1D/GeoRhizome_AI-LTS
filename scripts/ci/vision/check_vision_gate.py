@@ -22,8 +22,7 @@ from typing import Any, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 GATES_PATH = HERE / "gates.json"
-GATES_SHA256 = "eadf47fc68e13f705bc4b37b43c5dcf993772b54fa5d61f0d1546ac47e57adb7"
-CER_CLASSES = ("picture_text", "scanned")
+GATES_SHA256 = "8f1e22aba9159c562ba02dc7a1159272f16bba0f6607d0074664a83a3296b996"
 
 
 def load_gates(path: Path = GATES_PATH, expected: str = GATES_SHA256) -> Dict[str, Any]:
@@ -62,7 +61,7 @@ def _wall_s(r: Dict[str, Any]) -> float:
 
 def evaluate(rows: List[Dict[str, Any]], gates: Dict[str, Any]) -> Dict[str, Any]:
     gated = [r for r in rows if r.get("runner") == gates["runner"]]
-    base = [r for r in gated if r.get("variant") == "baseline" and r.get("cls") in CER_CLASSES]
+    base = [r for r in gated if r.get("variant") == "baseline" and r.get("cls") in gates["gated_classes"]]
     base_items = {r["item"]: float(r["cer"]) for r in base}
     variants = sorted({r["variant"] for r in gated if r.get("variant") != "baseline"})
     out: Dict[str, Any] = {"variants": {}, "best": None}
@@ -70,15 +69,15 @@ def evaluate(rows: List[Dict[str, Any]], gates: Dict[str, Any]) -> Dict[str, Any
         vr = [r for r in gated if r["variant"] == v]
         skipped = [r for r in vr if r.get("not_evaluated")]
         done = [r for r in vr if not r.get("not_evaluated")]
-        cer_rows = [r for r in done if r.get("cls") in CER_CLASSES]
+        cer_rows = [r for r in done if r.get("cls") in gates["gated_classes"]]
         covered = {r["item"] for r in cer_rows}
         full = not skipped and bool(base_items) and set(base_items) <= covered
         b = _mean([base_items[i] for i in covered if i in base_items])
         c = _mean([float(r["cer"]) for r in cer_rows if r["item"] in base_items])
         red = (b - c) / b if b > 0 else 0.0
         # timed rows = one per llama-server call (a tile counts as an image); item-level score rows carry no timing
-        vlm = [r for r in done if r.get("cls") != "native" and "encode_ms" in r]
-        scored = [r for r in done if r.get("cls") != "native"]
+        vlm = [r for r in done if r.get("cls") in gates["gated_classes"] and "encode_ms" in r]
+        scored = [r for r in done if r.get("cls") in gates["gated_classes"]]
         native = [r for r in done if r.get("cls") == "native"]
         res = {
             "fully_evaluated": full,
@@ -105,9 +104,9 @@ def evaluate(rows: List[Dict[str, Any]], gates: Dict[str, Any]) -> Dict[str, Any
         res["pass"] = full and all(res["gates"].values())
         res["not_evaluated"] = len(skipped)
         out["variants"][v] = res
-    passing = [(r["variant_cer"], v) for v, r in out["variants"].items() if r["pass"]]
+    passing = [(r["variant_cer"], r["p95_seconds"], v) for v, r in out["variants"].items() if r["pass"]]
     if passing:
-        out["best"] = min(passing)[1]
+        out["best"] = min(passing)[2]
     return out
 
 

@@ -117,3 +117,15 @@ def test_crlf_checkout_still_verifies(tmp_path):
 def test_unmeasured_rss_fails():
     res = run([base(), row(rss_mb=0)])
     assert res["variants"]["v1"]["gates"]["peak_rss_gb"] is False
+
+
+def test_scanned_and_flowchart_informational_not_gated():
+    slow_tile = row(item="s#t0", cls="scanned_tile", decode_ms=400000, rss_mb=9000, loop=True)
+    scanned = row(item="s", cls="scanned", cer=0.9)
+    flow = row(item="f", cls="flowchart", decode_ms=300000)
+    res = run([base(), row(), slow_tile, scanned, flow])
+    assert res["best"] == "v1"
+
+
+def test_gated_scope_is_pictures():
+    assert GATES["gated_classes"] == ["picture_text"]

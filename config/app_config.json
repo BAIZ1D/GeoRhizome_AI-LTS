@@ -184,5 +184,13 @@
     "sparse_query_timeout_ms": 3000,
     "scan_budget_p95_ms": 300,
     "storage_method": "column_scan"
+  },
+  "vision": {
+    "flowchart_edges": {
+      "snap_tolerance_pt": 3.0,
+      "max_drawings": 5000,
+      "arrowhead_max_pt": 12.0,
+      "min_box_pt": 12.0
+    }
   }
 }

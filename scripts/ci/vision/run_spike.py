@@ -151,7 +151,7 @@ def decrypt_bundle(work: Path) -> Path:
 
     tar = pack_bundle.decrypt()
     dest = work / "bundle"
-    dest.mkdir(exist_ok=True)
+    dest.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
         for m in tf.getmembers():
             if m.name not in (CFG["pdf_member"], CFG["refs_member"]) or not m.isfile():
@@ -411,6 +411,10 @@ def score(ref: str, hyp: str, cls: str = "picture_text") -> Dict[str, float]:
 
 
 # ---------------------------------------------------------------- flowchart edge helpers
+def is_loop(text: str) -> bool:
+    return any(metrics.has_loop(text, g["min_repeat_len"], g["max_repeat_len"], g["min_repeats"]) for g in CFG["loop_guard"])
+
+
 def parse_vlm_edges(text: str) -> List[Tuple[str, str]]:
     nodes = {m.group(1): m.group(2).strip() for m in re.finditer(r"ノード[:：]\s*(\S+)\s+(.+)", text)}
     return [(nodes[a], nodes[b]) for a, b in re.findall(r"エッジ[:：]\s*(\S+)\s*(?:->|→)\s*(\S+)", text)
@@ -433,14 +437,14 @@ def edge_prf_lenient(ref: List[List[str]], hyp: List[Tuple[str, str]]) -> Tuple[
 JP_OK = re.compile(r"[　-ヿ㐀-䶿一-鿿＀-￯0-9A-Za-z\s.,:;()\[\]\-/%・、。「」『』（）]")
 
 
-def calib_row(item: Dict[str, Any], hyp: str, base_hyp: str, sc: Dict[str, float], base_cer: float) -> Dict[str, Any]:
+def calib_row(item: Dict[str, Any], hyp: str, base_len: int, sc: Dict[str, float], base_cer: float) -> Dict[str, Any]:
     t = metrics.norm(hyp)
     off = sum(1 for ch in t if not JP_OK.match(ch)) / len(t) if t else 1.0
     area = max(item.get("area_px", 1), 1)
     return {"item": item["id"], "cls": item["cls"], "off_charset_ratio": round(off, 4),
             "chars_per_100px2": round(len(t) / (area / 100.0), 5), "hyp_len": len(t),
-            "ref_len": len(metrics.norm(item["ref"])), "base_len": len(metrics.norm(base_hyp)),
-            "len_ratio_vs_tess": round(len(t) / max(len(metrics.norm(base_hyp)), 1), 3),
+            "ref_len": len(metrics.norm(item["ref"])), "base_len": base_len,
+            "len_ratio_vs_tess": round(len(t) / max(base_len, 1), 3),
             "accepted": bool(sc["out_ref_rate"] <= 0.05 and sc["cer"] <= base_cer)}
 
 
@@ -470,9 +474,8 @@ def variant_name(llm: str, imax: int, samp: str, bands: int = 1) -> str:
 
 def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: str, base: Dict[str, Dict[str, Any]],
                 refs: Dict[str, Any], doc: Any, runner: str, out, calib, deadline_min: float,
-                state: Dict[str, Any]) -> Tuple[bool, List[Dict[str, Any]]]:
+                state: Dict[str, Any], on_probe: Any = None) -> Tuple[bool, List[Dict[str, Any]]]:
     sampling = CFG["sampling_sets"][samp_name]
-    guard = CFG["loop_guard"]
     rows: List[Dict[str, Any]] = []
     srv_timeout = CFG["server"]["request_timeout_s"]
     for it in items:
@@ -506,7 +509,7 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
                     log(f"{name} {it['id']} tile{ti} failed: {type(exc).__name__}{detail}")
                     enc, dec, fail = srv_timeout * 1000.0, 0.0, True
                     break
-                loop = metrics.has_loop(text, guard["min_repeat_len"], guard["max_repeat_len"], guard["min_repeats"])
+                loop = is_loop(text)
                 if not loop:
                     break
             hyps.append(text if not fail else "")
@@ -517,7 +520,7 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
             if len(it["images"]) == 1 and it["cls"] == "picture_text":
                 sc = score(it["ref"], text)
                 row.update({k: round(v, 5) for k, v in sc.items()})
-                calib.write(json.dumps({**calib_row(it, text, base[it["id"]]["hyp"], sc, base[it["id"]]["cer"]),
+                calib.write(json.dumps({**calib_row(it, text, base[it["id"]]["hyp_len"], sc, base[it["id"]]["cer"]),
                                         "variant": name, "runner": runner}) + "\n")
             elif it["cls"] == "scanned":
                 row["cls"] = "scanned_tile"
@@ -530,7 +533,7 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
                     **{k: round(v, 5) for k, v in sc.items()}}
             rows.append(srow)
             out.write(json.dumps(srow) + "\n"); out.flush()
-            calib.write(json.dumps({**calib_row(it, joined, base[it["id"]]["hyp"], sc, base[it["id"]]["cer"]),
+            calib.write(json.dumps({**calib_row(it, joined, base[it["id"]]["hyp_len"], sc, base[it["id"]]["cer"]),
                                     "variant": name, "runner": runner}) + "\n")
         if it["cls"] == "flowchart":
             vedges = parse_vlm_edges(hyps[0])
@@ -544,9 +547,59 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
             out.flush()
         if state.get("probe") is None and it["cls"] == "picture_text" and rows:
             state["probe"] = (rows[-1]["encode_ms"] + rows[-1]["decode_ms"]) / 1000.0
-            state["probe_event"] = True
-        srv.sampler.peak = max(srv.sampler.peak, 0.0)
+            if on_probe:
+                on_probe(state["probe"])
     return True, rows
+
+
+def compute_baseline(work: Path, bundle: Path, items: List[Dict[str, Any]], outd: Path, runner: str) -> Dict[str, Dict[str, Any]]:
+    """Run the shipped Tesseract dual-PSM pipeline once; write numeric-only results (no page text)."""
+    ensure_tessdata(work)
+    import markitdown_ocr_pipeline as mop  # noqa: E402
+
+    base: Dict[str, Dict[str, Any]] = {}
+    pages = pipeline_pages(bundle / CFG["pdf_member"], mop)
+    out_items: Dict[str, Any] = {}
+    for it in items:
+        if it["cls"] == "picture_text":
+            hyp = tess_dual(it["images"][0], mop)
+            if not metrics.norm(hyp):
+                raise RuntimeError(f"baseline OCR returned nothing for {it['id']}: tesseract/jpn data not working")
+        elif it["cls"] in ("scanned", "native"):
+            hyp = pages.get(it["page_index"], "")
+        else:
+            continue
+        sc = score(it["ref"], hyp, it["cls"])
+        cer = sc["cer_full"] if it["cls"] == "native" else sc["cer"]
+        base[it["id"]] = {"cer": cer, "hyp_len": len(metrics.norm(hyp))}
+        out_items[it["id"]] = {"cls": it["cls"], "cer": round(cer, 5), "cer_full": round(sc["cer_full"], 5),
+                               "out_ref_rate": round(sc["out_ref_rate"], 5), "hyp_len": len(metrics.norm(hyp)),
+                               "ref_len": len(metrics.norm(it["ref"]))}
+    ver = subprocess.run(["tesseract", "--version"], capture_output=True, text=True).stdout.splitlines()[:1]
+    (outd / "baseline_metrics.json").write_text(json.dumps({
+        "note": "numeric only; shipped pipeline (markitdown_ocr_pipeline) on the frozen 7-page set; scanned = coverage CER",
+        "tesseract": ver, "tessdata_sha256": TESSDATA_SHA, "platform": sys.platform, "items": out_items},
+        ensure_ascii=False, indent=1))
+    log("baseline computed")
+    return base
+
+
+def load_committed_baseline(items: List[Dict[str, Any]], outd: Path, runner: str) -> Dict[str, Dict[str, Any]]:
+    """Baseline numbers computed once and committed (scripts/ci/vision/baseline_metrics.json); not recomputed per run."""
+    data = json.loads((HERE / "baseline_metrics.json").read_text(encoding="utf-8"))
+    base: Dict[str, Dict[str, Any]] = {}
+    with open(outd / "baseline.jsonl", "w", encoding="utf-8") as bf:
+        for it in items:
+            rec = data["items"].get(it["id"])
+            if rec is None:
+                if it["cls"] in ("picture_text", "scanned", "native"):
+                    raise RuntimeError(f"baseline_metrics.json lacks {it['id']}")
+                continue
+            base[it["id"]] = {"cer": rec["cer"], "hyp_len": rec["hyp_len"]}
+            bf.write(json.dumps({"item": it["id"], "cls": rec["cls"], "variant": "baseline", "runner": runner,
+                                 "cer": rec["cer"], "cer_full": rec["cer_full"], "out_ref_rate": rec["out_ref_rate"],
+                                 "source": "committed"}) + "\n")
+    return base
 
 
 def mean_cer(rows: List[Dict[str, Any]]) -> float:
@@ -560,6 +613,10 @@ def main() -> int:
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--runner", required=True)
     ap.add_argument("--dry-run", action="store_true", help="decrypt + build items only; no download, no model")
+    ap.add_argument("--baseline", choices=["skip", "compute"], default="skip",
+                    help="skip (default) reads committed baseline_metrics.json; compute reruns Tesseract")
+    ap.add_argument("--baseline-only", action="store_true", help="compute baseline_metrics.json and exit (no model)")
+    ap.add_argument("--stub-exe", default=None, help="TEST ONLY: use this stub llama-server, skip downloads")
     a = ap.parse_args()
     work, outd = Path(a.workdir), Path(a.out_dir)
     work.mkdir(parents=True, exist_ok=True)
@@ -577,31 +634,13 @@ def main() -> int:
     if a.dry_run:
         return 0
 
-    ensure_tessdata(work)
-    import markitdown_ocr_pipeline as mop  # noqa: E402
-
-    # ----- baseline (same runner, same pages)
-    base: Dict[str, Dict[str, Any]] = {}
-    pages = pipeline_pages(bundle / CFG["pdf_member"], mop)
-    with open(outd / "baseline.jsonl", "w", encoding="utf-8") as bf:
-        for it in items:
-            if it["cls"] == "picture_text":
-                hyp = tess_dual(it["images"][0], mop)
-            elif it["cls"] == "scanned":
-                hyp = pages.get(it["page_index"], "")
-            elif it["cls"] == "native":
-                hyp = pages.get(it["page_index"], "")
-            else:
-                continue
-            bsc = score(it["ref"], hyp, it["cls"])
-            cer = bsc["cer"]
-            if it["cls"] == "native":
-                cer = bsc["cer_full"]
-            base[it["id"]] = {"cer": cer, "hyp": hyp}
-            bf.write(json.dumps({"item": it["id"], "cls": it["cls"], "variant": "baseline", "runner": a.runner,
-                                 "cer": round(cer, 5), "cer_full": round(bsc["cer_full"], 5),
-                                 "out_ref_rate": round(bsc["out_ref_rate"], 5)}) + "\n")
-    log("baseline done")
+    if a.baseline_only or a.baseline == "compute":
+        base = compute_baseline(work, bundle, items, outd, a.runner)
+        if a.baseline_only:
+            return 0
+    else:
+        base = load_committed_baseline(items, outd, a.runner)
+    log("baseline ready (%s)" % ("computed" if a.baseline == "compute" else "committed numeric file"))
 
     # ----- p14 geometry edges (21-06; no re-implementation)
     import flowchart_edges  # noqa: E402
@@ -614,11 +653,19 @@ def main() -> int:
                                                           "strict_f1": gf, "lenient_p": glp, "lenient_r": glr,
                                                           "lenient_f1": glf}, indent=1))
 
-    exe = install_llama_cpp(work)
+    if a.stub_exe:
+        exe = Path(a.stub_exe)
+    else:
+        exe = install_llama_cpp(work)
     flags = server_flags(exe)
     (outd / "server_flags.json").write_text(json.dumps({"tag": CFG["llama_cpp_tag"], "flags": flags,
                                                         "chat_endpoint": "/v1/chat/completions"}, indent=1))
-    models = fetch_models(work)
+    if a.stub_exe:
+        dummy = work / "dummy.gguf"
+        dummy.write_bytes(b"stub")
+        models = {k: dummy for k in CFG["hf"]["files"]}
+    else:
+        models = fetch_models(work)
     log(f"setup done, flags={flags}")
 
     budget = CFG["wall_budget"]
@@ -655,17 +702,18 @@ def main() -> int:
             out.flush()
             return
         try:
+            def on_probe(sec: float, name: str = name) -> None:
+                derived.update(timing_probe(sec, items, budget))
+                log(f"timing_probe: first item {sec:.1f}s -> per_variant {derived['per_variant_min']:.1f}m "
+                    f"(max {derived['max_minutes']:.0f}m, elapsed {(time.monotonic() - T0) / 60:.1f}m)")
+
             ok, rows = run_variant(srv, name, items_by_bands[bands], samp, base, refs, doc, a.runner, out, calib,
-                                   derived["max_minutes"], state)
+                                   derived["max_minutes"], state, on_probe)
         finally:
             srv.close()
         timed = [r for r in rows if "encode_ms" in r]
         if ok and timed and all(r.get("fallback") and r["encode_ms"] >= CFG["server"]["request_timeout_s"] * 1000 for r in timed):
             ok = False  # every request failed: not a measurement
-        if state.get("probe_event"):
-            state["probe_event"] = False
-            derived.update(timing_probe(state["probe"], items, budget))
-            log(f"timing_probe: first item {state['probe']:.1f}s -> per_variant {derived['per_variant_min']:.1f}m")
         if not ok:
             out.write(json.dumps({"variant": name, "runner": a.runner, "stage": stage, "item": "*",
                                   "not_evaluated": True, "reason": "aborted mid-variant at wall budget"}) + "\n")

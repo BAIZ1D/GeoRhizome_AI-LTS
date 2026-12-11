@@ -26,7 +26,7 @@ def looks_malformed(text: str, off_charset_max: float = 0.3) -> bool:
     t = metrics.norm(text)
     if not t:
         return True
-    if metrics.has_loop(text, **{k: rs.CFG["loop_guard"][k] for k in ("min_repeat_len", "max_repeat_len", "min_repeats")}):
+    if rs.is_loop(text):
         return True
     off = sum(1 for ch in t if not rs.JP_OK.match(ch)) / len(t)
     return off > off_charset_max
@@ -37,6 +37,7 @@ def main() -> int:
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--runner", required=True)
+    ap.add_argument("--stub-exe", default=None, help="TEST ONLY: stub llama-server, dummy models")
     a = ap.parse_args()
     work, outd = Path(a.workdir), Path(a.out_dir)
     outd.mkdir(parents=True, exist_ok=True)
@@ -50,9 +51,15 @@ def main() -> int:
     rs.ensure_tessdata(work)
     import markitdown_ocr_pipeline as mop  # noqa: E402
 
-    exe = next(work.rglob("llama-server.exe" if rs.IS_WINDOWS else "llama-server"))
+    if a.stub_exe:
+        exe = Path(a.stub_exe)
+        dummy = work / "dummy.gguf"
+        dummy.write_bytes(b"stub")
+        models = {k: dummy for k in rs.CFG["hf"]["files"]}
+    else:
+        exe = next(work.rglob("llama-server.exe" if rs.IS_WINDOWS else "llama-server"))
+        models = {k: next((work / "models").rglob(v["name"])) for k, v in rs.CFG["hf"]["files"].items()}
     flags = rs.server_flags(exe)
-    models = {k: next((work / "models").rglob(v["name"])) for k, v in rs.CFG["hf"]["files"].items()}
     res: Dict[str, Any] = {"runner": a.runner}
 
     # Drill 1: kill llama-server mid-image

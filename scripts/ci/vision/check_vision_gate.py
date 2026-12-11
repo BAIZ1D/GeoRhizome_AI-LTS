@@ -97,7 +97,8 @@ def evaluate(rows: List[Dict[str, Any]], gates: Dict[str, Any]) -> Dict[str, Any
             "cer_reduction": res["cer_reduction"] >= gates["cer_reduction_min"],
             "out_of_ref": res["out_of_ref"] <= gates["out_of_ref_max"],
             "p95_seconds": res["p95_seconds"] <= gates["p95_seconds_max"],
-            "peak_rss_gb": res["peak_rss_gb"] <= gates["peak_rss_gb_max"],
+            # an unmeasured (0) peak must never pass: sampler errors are swallowed in the runner
+            "peak_rss_gb": 0.0 < res["peak_rss_gb"] <= gates["peak_rss_gb_max"],
             "loops": res["loops"] <= gates["loop_flagged_max"],
             "native_regression": res["native_regressions"] <= gates["native_text_regression"],
         }

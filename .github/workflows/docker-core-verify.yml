@@ -8,6 +8,14 @@ on:
   push:
     branches:
       - ci/windows-e2e
+    paths-ignore:
+      - "scripts/ci/vision/**"
+      - "scripts/eval/vision/**"
+      - "ci-artifacts/vision/**"
+      - ".github/workflows/vision-spike.yml"
+      - "services/tests/test_check_vision_gate.py"
+      - "services/tests/test_vision_metrics.py"
+      - "services/tests/stub_llama_server.py"
 
 # contents: write is for the phase 19 Knowledge Sync round trip only: it creates and then
 # deletes uniquely named ks-ci-<run>-<attempt>-* / ks-<rid>-v* releases on this repo.

@@ -84,11 +84,19 @@
     "scanned_tile": 1536,
     "flowchart": 1024
   },
-  "loop_guard": {
-    "min_repeat_len": 2,
-    "max_repeat_len": 8,
-    "min_repeats": 5
-  },
+  "loop_guard": [
+    {
+      "min_repeat_len": 2,
+      "max_repeat_len": 8,
+      "min_repeats": 5
+    },
+    {
+      "min_repeat_len": 9,
+      "max_repeat_len": 80,
+      "min_repeats": 3,
+      "note": "phrase/line-level repetition: first CI data showed both doro14 tiles decoding to the max-token cap (~100 s) with the 2-8 char rule silent"
+    }
+  ],
   "stages": [
     {
       "id": "A",
@@ -109,16 +117,13 @@
     },
     {
       "id": "B",
-      "note": "image max tokens x sampling on the stage-A winner only",
+      "note": "on the stage-A winner only: image max tokens 1024 (loop-free sampling kept at greedy_rp105: no loops were observed in the first CI data, so the pp15 and model-default sampling variants are not evaluated) plus the W8 band-tiling variant",
       "grid": {
         "image_max_tokens": [
-          1024,
-          2048
+          1024
         ],
         "sampling": [
-          "greedy_rp105",
-          "greedy_pp15",
-          "model_defaults"
+          "greedy_rp105"
         ]
       },
       "skip_stage_a_duplicate": true,
@@ -134,11 +139,11 @@
     }
   ],
   "wall_budget": {
-    "estimate_per_variant_min": 25,
-    "estimate_total_min": 210,
-    "max_minutes": 270,
-    "job_timeout_minutes": 300,
-    "note": "stage A ~50 min + stage B ~125 min + downloads/baseline ~25 min = ~3.5 h; timing_probe re-derives per-variant minutes from the first stage-A item; stage B is truncated to fit, aborted variants are recorded not_evaluated"
+    "estimate_per_variant_min": 20,
+    "estimate_total_min": 90,
+    "max_minutes": 150,
+    "job_timeout_minutes": 180,
+    "note": "4 variants (A: Q8_0, Q4_K_M at i2048; B: winner at i1024, winner at i2048 with 4 bands) at ~15-20 min measured each (first CI data: Q8_0 2-tile ~18 min) = ~75 min + ~5 min setup/downloads, baseline is NOT recomputed (committed numeric file). timing_probe re-derives per-variant minutes at the first item; remaining variants are recorded not_evaluated when elapsed + estimate exceeds max_minutes (hard ceiling 270 keeps it under timeout-minutes 300)."
   },
   "prompts": {
     "text": "この画像に含まれる文字をすべて書き起こしてください。縦書きの部分は右の列から左の列へ、各列を上から下へ読んでください。読み順を保ち、説明や前置きは付けず、書き起こした本文のみを出力してください。",

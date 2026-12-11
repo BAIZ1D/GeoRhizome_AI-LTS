@@ -112,3 +112,8 @@ def test_crlf_checkout_still_verifies(tmp_path):
     p = tmp_path / "gates.json"
     p.write_bytes(g.GATES_PATH.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert g.load_gates(p)["locked"] is True
+
+
+def test_unmeasured_rss_fails():
+    res = run([base(), row(rss_mb=0)])
+    assert res["variants"]["v1"]["gates"]["peak_rss_gb"] is False

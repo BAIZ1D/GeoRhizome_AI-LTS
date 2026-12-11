@@ -178,6 +178,10 @@ const TRANSLATIONS = {
     },
   },
   chat: {
+    attachment: {
+      vlmWorking:
+        "Reading pictures and figures in the attachment... ({{current}}/{{total}} pages)",
+    },
     llm: {
       title: "ספק מודל שפה (LLM) של סביבת העבודה",
       description:
@@ -1620,6 +1624,13 @@ const TRANSLATIONS = {
   },
   upload: {
     progress: {
+      ocr: "Page {{current}}/{{total}} (text recognition)",
+      page: "Page {{current}}/{{total}}",
+      vlm: "Page {{current}}/{{total}} (reading pictures/figures {{vlmK}}/{{vlmN}})",
+      vlmLoad: "Loading image understanding model... (first time is slower)",
+      vlmUnload: "Finishing image understanding and freeing memory...",
+      vlmFallback:
+        "Image understanding unavailable; continuing with standard text recognition",
       parsing: "Parsing page {{current}} of {{total}}... (Tesseract OCR)",
       stage1: "Stage 1: PDF → Markdown OCR Conversion...",
       stage2: "Stage 2: Embedding Markdown into Workspace RAG...",

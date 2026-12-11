@@ -8,6 +8,7 @@ const {
 } = require("../utils/middleware/multiUserProtected");
 const { EventLogs } = require("../models/eventLogs");
 const { validWorkspaceSlug } = require("../utils/middleware/validWorkspace");
+const { effectiveImageUnderstanding } = require("../utils/vision/status");
 const { CollectorApi } = require("../utils/collectorApi");
 const { WorkspaceThread } = require("../models/workspaceThread");
 const { WorkspaceParsedFiles } = require("../models/workspaceParsedFiles");
@@ -145,8 +146,13 @@ function workspaceParsedFilesEndpoints(app) {
           });
         }
 
-        const { success, reason, documents } =
-          await Collector.parseDocument(originalname);
+        const { success, reason, documents } = await Collector.parseDocument(
+          originalname,
+          {},
+          {
+            enabled: effectiveImageUnderstanding(workspace?.imageUnderstanding),
+          }
+        );
         if (!success || !documents?.[0]) {
           return response.status(500).json({
             success: false,

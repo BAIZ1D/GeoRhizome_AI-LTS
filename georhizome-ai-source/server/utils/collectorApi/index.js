@@ -1,5 +1,6 @@
 const { EncryptionManager } = require("../EncryptionManager");
 const { Agent } = require("undici");
+const { effectiveImageUnderstanding } = require("../vision/status");
 
 /**
  * @typedef {Object} CollectorOptions
@@ -58,6 +59,20 @@ class CollectorApi {
     };
   }
 
+  /**
+   * Normalise a vision option. Missing => global default (R4) for callers
+   * without workspace context (telegram, agent skills).
+   * @param {{enabled?: boolean}|undefined} visionOpts
+   * @returns {{enabled: boolean}}
+   */
+  #visionOption(visionOpts) {
+    const enabled =
+      typeof visionOpts?.enabled === "boolean"
+        ? visionOpts.enabled
+        : effectiveImageUnderstanding(null);
+    return { enabled };
+  }
+
   async getUploadProgress(filename) {
     try {
       const res = await fetch(
@@ -94,15 +109,17 @@ class CollectorApi {
    * - Will append the options and optional metadata to the request body
    * @param {string} filename - The filename of the document to process
    * @param {Object} metadata - Optional metadata key:value pairs
+   * @param {{enabled: boolean}} [visionOpts] - image understanding flag (D10)
    * @returns {Promise<Object>} - The response from the collector API
    */
-  async processDocument(filename = "", metadata = {}) {
+  async processDocument(filename = "", metadata = {}, visionOpts = undefined) {
     if (!filename) return false;
 
+    const vision = this.#visionOption(visionOpts);
     const data = JSON.stringify({
       filename,
-      metadata,
-      options: this.#attachOptions(),
+      metadata: { ...(metadata || {}), vision },
+      options: { ...this.#attachOptions(), vision },
     });
 
     return await fetch(`${this.endpoint}/process`, {
@@ -276,9 +293,14 @@ class CollectorApi {
    * @param {string} filename - The filename of the document to parse
    * @param {Object} parseOptions - Additional options for parsing
    * @param {string} parseOptions.absolutePath - If provided, use this absolute path instead of looking in the hotdir
+   * @param {{enabled: boolean}} [visionOpts] - image understanding flag (D11)
    * @returns {Promise<Object>} - The response from the collector API
    */
-  async parseDocument(filename = "", parseOptions = {}) {
+  async parseDocument(
+    filename = "",
+    parseOptions = {},
+    visionOpts = undefined
+  ) {
     if (!filename) return false;
 
     const data = JSON.stringify({
@@ -286,6 +308,7 @@ class CollectorApi {
       options: {
         ...this.#attachOptions(),
         absolutePath: parseOptions.absolutePath || null,
+        vision: this.#visionOption(visionOpts ?? parseOptions.vision),
       },
     });
 

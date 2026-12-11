@@ -12,6 +12,41 @@ const PDFLoader = require("./PDFLoader");
 const OCRLoader = require("../../../utils/OCRLoader");
 const { resolvePythonExecutable } = require("../../../utils/resolvePython");
 
+// Overall timeout of the OCR pipeline when the VLM is on (phase 21). Order: env override,
+// config/app_config.json vision.overall_timeout_ms (container /config first, then the repo
+// config), documented fallback. Non-vision runs keep today's behaviour (no timeout).
+const VISION_OVERALL_TIMEOUT_FALLBACK_MS = 900000;
+const CONFIG_CANDIDATES = [
+  "/config/app_config.json",
+  path.resolve(__dirname, "../../../../../config/app_config.json"),
+];
+
+function resolveVisionTimeoutMs({
+  env = process.env,
+  candidates = CONFIG_CANDIDATES,
+  readFile = (p) => fs.readFileSync(p, "utf8"),
+} = {}) {
+  const override = Number(env.VISION_OVERALL_TIMEOUT_MS);
+  if (Number.isFinite(override) && override > 0) return override;
+  for (const candidate of candidates) {
+    try {
+      const value = Number(
+        JSON.parse(readFile(candidate))?.vision?.overall_timeout_ms
+      );
+      if (Number.isFinite(value) && value > 0) return value;
+    } catch {
+      // try the next location
+    }
+  }
+  return VISION_OVERALL_TIMEOUT_FALLBACK_MS;
+}
+
+// options.vision = { enabled } is resolved by the server (plan 21-07); anything else is off.
+function buildPipelineArgs(scriptPath, filePath, options = {}) {
+  const on = options?.vision?.enabled === true;
+  return [scriptPath, filePath, "--vision", on ? "on" : "off"];
+}
+
 async function asPdf({
   fullFilePath = "",
   filename = "",
@@ -32,15 +67,17 @@ async function asPdf({
       __dirname,
       "../../../utils/markitdown_ocr_pipeline.py"
     );
-    const command = `"${pythonPath}" "${scriptPath}" "${fullFilePath}"`;
+    const args = buildPipelineArgs(scriptPath, fullFilePath, options);
+    const visionOn = args[3] === "on";
     console.log(
-      `[asPDF] Attempting conversion via MarkItDown + Tesseract OCR Pipeline: ${command}`
+      `[asPDF] Attempting conversion via MarkItDown + Tesseract OCR Pipeline (vision ${args[3]}): ${scriptPath}`
     );
-    const { exec } = require("child_process");
+    const { execFile } = require("child_process");
     const util = require("util");
-    const execPromise = util.promisify(exec);
-    const { stdout, stderr } = await execPromise(command, {
+    const execFilePromise = util.promisify(execFile);
+    const { stdout, stderr } = await execFilePromise(pythonPath, args, {
       maxBuffer: 1024 * 1024 * 200,
+      ...(visionOn ? { timeout: resolveVisionTimeoutMs() } : {}),
     });
     // Surface pipeline diagnostics (per-page OCR errors, pass confidences) in collector logs.
     if (stderr && stderr.trim().length > 0)
@@ -146,3 +183,5 @@ async function asPdf({
 }
 
 module.exports = asPdf;
+module.exports.resolveVisionTimeoutMs = resolveVisionTimeoutMs;
+module.exports.buildPipelineArgs = buildPipelineArgs;

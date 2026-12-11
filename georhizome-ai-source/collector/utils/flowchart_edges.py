@@ -91,8 +91,13 @@ def _classify(drawings: Sequence[dict], cfg: Dict[str, float]):
     return boxes, lines, heads
 
 
-def _text_nodes(page: Any, boxes: Sequence[Tuple[float, float, float, float]]) -> List[Node]:
-    """Attach each text block to the smallest box containing its centre."""
+def _text_nodes(
+    page: Any, boxes: Sequence[Tuple[float, float, float, float]], heading: bool = False
+) -> List[Node]:
+    """Attach each text block to the smallest box containing its centre.
+
+    ``heading=True`` labels a node with its topmost text block only (the box heading)
+    instead of all the box text."""
     texts: Dict[int, List[Tuple[float, float, str]]] = {}
     for b in page.get_text("blocks"):
         if len(b) > 6 and b[6] != 0:
@@ -107,13 +112,15 @@ def _text_nodes(page: Any, boxes: Sequence[Tuple[float, float, float, float]]) -
         t = "".join(str(b[4]).split())
         if best is not None and t:
             texts.setdefault(best, []).append((b[1], b[0], t))
+    if heading:
+        return [(boxes[i], _norm(sorted(v)[0][2])) for i, v in texts.items()]
     return [(boxes[i], _norm("".join(t for _, _, t in sorted(v)))) for i, v in texts.items()]
 
 
-def find_nodes(page: Any, cfg: Optional[Dict[str, float]] = None) -> List[Node]:
+def find_nodes(page: Any, cfg: Optional[Dict[str, float]] = None, heading: bool = False) -> List[Node]:
     cfg = cfg or load_edge_config()
     boxes, _, _ = _classify(page.get_drawings(), cfg)
-    return _text_nodes(page, boxes)
+    return _text_nodes(page, boxes, heading)
 
 
 def _border_dist(pt: Pt, box: Tuple[float, float, float, float]) -> float:

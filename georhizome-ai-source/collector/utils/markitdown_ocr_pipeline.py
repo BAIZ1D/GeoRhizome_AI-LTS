@@ -21,6 +21,59 @@ import pymupdf4llm
 import pytesseract
 from PIL import Image, ImageEnhance
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:  # phase 21: optional, the pipeline must keep working without them
+    import vision_client
+except Exception:  # pragma: no cover
+    vision_client = None
+try:
+    import flowchart_edges
+except Exception:  # pragma: no cover
+    flowchart_edges = None
+
+# Markers of additive (phase 21) content. clean_text() does not touch them: they are
+# inserted after cleaning, and must stay out of its comment-stripping regexes.
+VLM_FIGURE_OPEN = "<!-- VLM figure -->"
+VLM_FIGURE_CLOSE = "<!-- /VLM figure -->"
+EDGES_OPEN = "<!-- Flowchart edges -->"
+EDGES_CLOSE = "<!-- /Flowchart edges -->"
+
+# D8: Japanese progress. Structured fields (stage/step/vlm_k/vlm_n) are what the UI reads;
+# "message" stays for backward compatibility.
+PROGRESS_TEMPLATES = {
+    "page": "ページ {current}/{total} を解析中",
+    "ocr": "ページ {current}/{total} を解析中（文字認識）",
+    "vlm": "ページ {current}/{total} を解析中（図・画像の理解 {vlm_k}/{vlm_n}）",
+    "vlm_load": "画像理解モデルを読み込み中…（初回は時間がかかります）",
+    "vlm_unload": "画像理解を終了し、メモリを解放しています…",
+    "fallback": "画像理解を使用できないため、通常の文字認識で続行します",
+}
+
+
+def progress_message(step: str, current: int = 0, total: int = 0, vlm_k: int = 0, vlm_n: int = 0) -> str:
+    return PROGRESS_TEMPLATES[step].format(current=current, total=total, vlm_k=vlm_k, vlm_n=vlm_n)
+
+
+def write_progress(pdf_path: str, current: int, total: int, step: str, vlm_k: int = 0, vlm_n: int = 0) -> None:
+    try:
+        with open(pdf_path + ".progress", "w") as f:
+            json.dump(
+                {
+                    "current": current,
+                    "total": total,
+                    "message": progress_message(step, current, total, vlm_k, vlm_n),
+                    "stage": "convert",
+                    "step": step,
+                    "vlm_k": vlm_k,
+                    "vlm_n": vlm_n,
+                },
+                f,
+                ensure_ascii=False,
+            )
+    except Exception:
+        pass
+
+
 CID_PATTERN = re.compile(r"\(cid:\d+\)")
 JP_CHAR_PATTERN = r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]"
 
@@ -280,7 +333,143 @@ def ocr_pdf_page(page, page_num: int) -> str:
         sys.stderr.write(f"[markitdown_ocr] Page {page_num} OCR error: {e}\n")
         return ""
 
-def process_pdf(pdf_path: str) -> str:
+_MD_NOISE = re.compile(r"[\s*_`#>|\-]+")
+
+
+def _strip_map(md: str) -> Tuple[str, List[int]]:
+    """md without whitespace/markdown punctuation, plus index map back into md."""
+    chars: List[str] = []
+    idx: List[int] = []
+    for i, c in enumerate(md):
+        if _MD_NOISE.match(c):
+            continue
+        chars.append(c)
+        idx.append(i)
+    return "".join(chars), idx
+
+
+def insert_figures(md: str, figures: List[Tuple[Tuple[float, float, float, float], str]],
+                   blocks: List[Tuple[float, float, str]]) -> str:
+    """Place each figure's VLM text after the markdown line holding the last native text
+    block that ends above the figure (reading order); figures that cannot be located go at
+    the end. ``blocks`` = (y0, y1, text) of native text blocks sorted in reading order."""
+    if not figures:
+        return md
+    flat, imap = _strip_map(md)
+    placed: List[Tuple[int, int, str]] = []
+    for order, (bbox, text) in enumerate(figures):
+        pos = len(md)
+        prev = [b for b in blocks if b[1] <= bbox[1] + 2]
+        if not prev:
+            pos = 0
+        else:
+            needle = _MD_NOISE.sub("", unicodedata.normalize("NFKC", prev[-1][2]))[-12:]
+            at = flat.find(needle) if needle else -1
+            if at >= 0:
+                end = imap[at + len(needle) - 1] + 1
+                nl = md.find("\n", end)
+                pos = len(md) if nl < 0 else nl
+        placed.append((pos, order, text))
+    out = md
+    for pos, _order, text in sorted(placed, key=lambda t: (t[0], t[1]), reverse=True):
+        out = out[:pos] + f"\n\n{VLM_FIGURE_OPEN}\n{text}\n{VLM_FIGURE_CLOSE}\n\n" + out[pos:]
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
+def _overlap(bbox: Tuple[float, float, float, float], blocks_xy: List[Tuple[float, float, float, float]]) -> float:
+    area = max((bbox[2] - bbox[0]) * (bbox[3] - bbox[1]), 1e-6)
+    covered = 0.0
+    for x0, y0, x1, y1 in blocks_xy:
+        w = min(bbox[2], x1) - max(bbox[0], x0)
+        h = min(bbox[3], y1) - max(bbox[1], y0)
+        if w > 0 and h > 0:
+            covered += w * h
+    return min(covered / area, 1.0)
+
+
+def picture_candidates(page: Any, vcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Embedded raster pictures eligible for the VLM, in reading order (top to bottom).
+    Glyph markers (longest source side <= small_raster.skip_max_side_px) and pictures
+    mostly covered by native text are dropped; oversize crops are skipped (max_pixels)."""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    try:
+        infos = page.get_image_info(xrefs=True)
+        text_boxes = [tuple(b[:4]) for b in page.get_text("blocks") if len(b) > 6 and b[6] == 0]
+    except Exception:
+        return out
+    dpi = float(vcfg["dpi"])
+    for info in infos:
+        bbox = tuple(float(v) for v in info.get("bbox", ()))
+        if len(bbox) != 4 or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+        key = (info.get("xref"), tuple(round(v) for v in bbox))
+        if key in seen:
+            continue
+        seen.add(key)
+        if vision_client.raster_policy(int(info.get("width", 0)), int(info.get("height", 0)), vcfg)[0] == "skip":
+            continue
+        px = (bbox[2] - bbox[0]) * dpi / 72.0 * (bbox[3] - bbox[1]) * dpi / 72.0
+        if px > float(vcfg["max_pixels"]):
+            continue
+        overlap = _overlap(bbox, text_boxes)
+        if vision_client.covered_by_native(overlap, vcfg):
+            continue
+        out.append({"bbox": bbox, "overlap": overlap})
+    out.sort(key=lambda c: (c["bbox"][1], c["bbox"][0]))
+    return out[: int(vcfg["max_images_per_page"])]
+
+
+def render_picture(page: Any, bbox: Tuple[float, float, float, float], vcfg: Dict[str, Any]):
+    """Crop of the picture at vision.dpi, upscaled so its short side reaches
+    small_raster.upscale_min_short_side_px (text strips are read, not dropped)."""
+    pix = page.get_pixmap(dpi=int(vcfg["dpi"]), clip=fitz.Rect(*bbox))
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+    action, factor = vision_client.raster_policy(img.width, img.height, vcfg)
+    if action == "upscale":
+        img = img.resize((max(1, round(img.width * factor)), max(1, round(img.height * factor))), Image.LANCZOS)
+    return img
+
+
+def vlm_figures(page: Any, vcfg: Dict[str, Any], client: Any, cands: List[Dict[str, Any]],
+                on_image: Any = None) -> List[Tuple[Tuple[float, float, float, float], str]]:
+    """One picture at a time through the VLM; failures simply yield nothing (D7)."""
+    found = []
+    for k, cand in enumerate(cands, 1):
+        if client.disabled:
+            break
+        if on_image:
+            on_image(k, len(cands))
+        try:
+            img = render_picture(page, cand["bbox"], vcfg)
+            kind = vision_client.classify_kind(img, cand["overlap"], vcfg)
+            text = client.read(vision_client.png_bytes(img), kind, img.width * img.height)
+        except Exception as e:
+            sys.stderr.write(f"[markitdown_ocr] VLM picture error: {e}\n")
+            continue
+        if text:
+            found.append((cand["bbox"], text))
+        else:
+            sys.stderr.write(f"[markitdown_ocr] VLM picture dropped ({client.reason})\n")
+    return found
+
+
+def flowchart_edges_section(page: Any, vcfg: Dict[str, Any]) -> str:
+    """Geometry-recovered flowchart edges ("heading -> heading" per line); model-free, so it
+    never depends on the VLM flag or service (flowchart_edge_source == "geometry")."""
+    if flowchart_edges is None or vcfg.get("flowchart_edge_source") != "geometry":
+        return ""
+    try:
+        nodes = flowchart_edges.find_nodes(page, heading=True)
+        edges = flowchart_edges.extract_edges(page, nodes=nodes)
+    except Exception:
+        return ""
+    if not edges:
+        return ""
+    return EDGES_OPEN + "\n" + "\n".join(f"{a} -> {b}" for a, b in edges) + "\n" + EDGES_CLOSE
+
+
+def process_pdf(pdf_path: str, vision: bool = False, client: Any = None) -> str:
     """Process a PDF file through MarkItDown + Multi-PSM Tesseract OCR pipeline in page sequence."""
     if not os.path.exists(pdf_path):
         sys.stderr.write(f"[markitdown_ocr] File not found: {pdf_path}\n")
@@ -291,6 +480,14 @@ def process_pdf(pdf_path: str) -> str:
     total_pages = len(doc)
     page_outputs = []
 
+    vcfg = vision_client.load_vision_config() if vision_client else {}
+    if vision and vision_client is not None:
+        client = client or vision_client.VisionClient(vcfg)
+    else:
+        client = None
+    fallback_noted = False
+    vlm_started = False
+
     cid_thresh = cfg.get("cid_threshold", 3)
     min_chars = cfg.get("min_readable_chars", 50)
 
@@ -298,14 +495,8 @@ def process_pdf(pdf_path: str) -> str:
         page = doc[i]
         page_num = i + 1
         
-        # Write progress to file
-        progress_path = pdf_path + ".progress"
-        try:
-            with open(progress_path, "w") as f:
-                json.dump({"current": page_num, "total": total_pages, "message": f"Parsing page {page_num} of {total_pages}... (Tesseract OCR)"}, f)
-        except Exception:
-            pass
-        
+        write_progress(pdf_path, page_num, total_pages, "page")
+
         # Suppress PyMuPDF4LLM stdout logging messages
         old_stdout = sys.stdout
         sys.stdout = io.StringIO()
@@ -330,7 +521,9 @@ def process_pdf(pdf_path: str) -> str:
         jp_count = len(re.findall(JP_CHAR_PATTERN, cleaned_md))
 
         # If page has CID garble or < min_chars Japanese characters, run Dual-PSM Tesseract OCR
-        if cid_count > cid_thresh or jp_count < min_chars:
+        scanned = cid_count > cid_thresh or jp_count < min_chars
+        if scanned:
+            write_progress(pdf_path, page_num, total_pages, "ocr")
             ocr_text = ocr_pdf_page(page, page_num)
             ocr_text_clean = clean_text(ocr_text)
             ocr_jp_count = len(re.findall(JP_CHAR_PATTERN, ocr_text_clean))
@@ -340,10 +533,42 @@ def process_pdf(pdf_path: str) -> str:
         # Ensure all Markdown outputs are formatted as clean horizontal text
         cleaned_md = format_vertical_to_horizontal(cleaned_md)
 
+        # Phase 21 (D18): additive content on pages with a text layer only; scanned pages stay
+        # on Tesseract. VLM text goes in AFTER clean/format so nothing strips it.
+        if not scanned and vision_client is not None:
+            if client is not None and not client.disabled:
+                cands = picture_candidates(page, vcfg)
+                if cands:
+                    if not vlm_started:
+                        write_progress(pdf_path, page_num, total_pages, "vlm_load")
+                        vlm_started = True
+                    figs = vlm_figures(
+                        page, vcfg, client, cands,
+                        on_image=lambda k, n: write_progress(pdf_path, page_num, total_pages, "vlm", k, n),
+                    )
+                    if figs:
+                        try:
+                            blocks = sorted(
+                                (b[1], b[3], b[4]) for b in page.get_text("blocks") if len(b) > 6 and b[6] == 0
+                            )
+                        except Exception:
+                            blocks = []
+                        cleaned_md = insert_figures(cleaned_md, figs, blocks)
+            if client is not None and client.disabled and not fallback_noted:
+                fallback_noted = True
+                sys.stderr.write(f"[markitdown_ocr] VLM disabled ({client.reason}); continuing without it\n")
+                write_progress(pdf_path, page_num, total_pages, "fallback")
+            edges_md = flowchart_edges_section(page, vcfg)
+            if edges_md:
+                cleaned_md = (cleaned_md + "\n\n" + edges_md).strip()
+
         if cleaned_md:
             page_outputs.append(f"<!-- Page {page_num} -->\n{cleaned_md}")
 
     doc.close()
+    if client is not None and client.ok_calls:
+        write_progress(pdf_path, total_pages, total_pages, "vlm_unload")
+        client.unload()
     return "\n\n".join(page_outputs)
 
 def main():
@@ -351,9 +576,13 @@ def main():
         sys.argv.append("/Users/baizid_alhamid/Downloads/GeoRhizome/GeoRhizome PDF/b_dourokeikan_reikisyu.pdf")
 
     pdf_path = sys.argv[1]
+    vision = False
+    if "--vision" in sys.argv:  # --vision on|off (absent = off, today's behaviour)
+        i = sys.argv.index("--vision")
+        vision = i + 1 < len(sys.argv) and sys.argv[i + 1].lower() == "on"
     route_parser_messages_to_stderr()
     apply_tessdata_dir(load_ocr_config())
-    result_md = process_pdf(pdf_path)
+    result_md = process_pdf(pdf_path, vision=vision)
     print(result_md)
 
 if __name__ == "__main__":

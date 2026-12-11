@@ -1,0 +1,50 @@
+{
+  "llama_cpp_tag": "b12977",
+  "tag_note": "pre-release (every ggml-org/llama.cpp build tag is flagged pre-release); b12977 postdates PR #30736 (merged 2026-10-19); newer b13146 exists but b12977 is the research-validated pin",
+  "llama_cpp_assets": {
+    "win-cpu-x64": {"name": "llama-b12977-bin-win-cpu-x64.zip", "sha256": "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8"},
+    "macos-arm64": {"name": "llama-b12977-bin-macos-arm64.tar.gz", "sha256": "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9"},
+    "ubuntu-x64": {"name": "llama-b12977-bin-ubuntu-x64.tar.gz", "sha256": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b"}
+  },
+  "llama_cpp_url": "https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}",
+  "hf": {
+    "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+    "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+    "files": {
+      "llm_Q8_0": {"name": "Qwen3VL-2B-Instruct-Q8_0.gguf", "sha256": "1e8db19207c8ce0733ddd78c2eff8a9e22c27c82f4443df94c25792ed8fe04f2"},
+      "llm_Q4_K_M": {"name": "Qwen3VL-2B-Instruct-Q4_K_M.gguf", "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"},
+      "mmproj_Q8_0": {"name": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"},
+      "mmproj_F16": {"name": "mmproj-Qwen3VL-2B-Instruct-F16.gguf", "sha256": "c3d5afbef5287953acd57b4043d2269456e5761a4eaccb3b71b062996970aea5"}
+    }
+  },
+  "server": {"host": "127.0.0.1", "port": 8095, "ctx": 4096, "parallel": 1, "threads": 4, "health_timeout_s": 300, "request_timeout_s": 240},
+  "dpi": 200,
+  "image_min_tokens": 1024,
+  "small_image": {"skip_max_side_px": 64, "upscale_min_side_px": 150, "note": "images whose longest side is <= skip_max_side_px (glyphs/markers) are skipped; others are upscaled so the short side reaches upscale_min_side_px instead of being dropped by min_side_px=150"},
+  "tiling": {"spread_columns": 2, "overlap_pct": 4, "note": "dourokeikan spreads are cropped into right-half then left-half tiles (reading order right to left)"},
+  "sampling_sets": {
+    "greedy_rp105": {"temperature": 0, "top_k": 20, "top_p": 0.8, "repeat_penalty": 1.05},
+    "greedy_pp15": {"temperature": 0, "top_k": 20, "top_p": 0.8, "presence_penalty": 1.5},
+    "model_defaults": {"temperature": 0.7, "top_k": 20, "top_p": 0.8, "presence_penalty": 1.5}
+  },
+  "max_tokens": {"picture_text": 512, "scanned_tile": 1536, "flowchart": 1024},
+  "loop_guard": {"min_repeat_len": 2, "max_repeat_len": 8, "min_repeats": 5},
+  "stages": [
+    {"id": "A", "note": "LLM quant at fixed image max tokens 2048 and greedy_rp105", "grid": {"llm": ["Q8_0", "Q4_K_M"], "image_max_tokens": [2048], "sampling": ["greedy_rp105"]}, "mmproj": "mmproj_Q8_0"},
+    {"id": "B", "note": "image max tokens x sampling on the stage-A winner only", "grid": {"image_max_tokens": [1024, 2048], "sampling": ["greedy_rp105", "greedy_pp15", "model_defaults"]}, "skip_stage_a_duplicate": true, "mmproj": "mmproj_Q8_0"}
+  ],
+  "wall_budget": {
+    "estimate_per_variant_min": 25,
+    "estimate_total_min": 210,
+    "max_minutes": 270,
+    "job_timeout_minutes": 300,
+    "note": "stage A ~50 min + stage B ~125 min + downloads/baseline ~25 min = ~3.5 h; timing_probe re-derives per-variant minutes from the first stage-A item; stage B is truncated to fit, aborted variants are recorded not_evaluated"
+  },
+  "prompts": {
+    "text": "この画像に含まれる文字をすべて書き起こしてください。縦書きの部分は右の列から左の列へ、各列を上から下へ読んでください。読み順を保ち、説明や前置きは付けず、書き起こした本文のみを出力してください。",
+    "flowchart": "このフローチャートの各ボックスの文字と、矢印で結ばれた接続を列挙してください。形式: `ノード: <番号> <文字>` を1行ずつ、続けて `エッジ: <元の番号> -> <先の番号>` を1行ずつ。説明は書かないでください。",
+    "photo": "この画像を日本語で2文以内で説明してください。画像内に文字があれば、その文字も書き起こしてください。"
+  },
+  "refs_member": "refs.json",
+  "pdf_member": "pages_7.pdf"
+}

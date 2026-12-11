@@ -188,3 +188,48 @@ def test_update_zip_url_seam_and_compose_refresh():
     # compose template copied over %GR%\docker-compose.yml before the pull
     assert re.search(r"georhizome-compose\.yml[^\n]*docker-compose\.yml", upd)
     assert refresh < upd.index("docker compose pull")
+
+
+def _t(path):
+    return open(path, encoding="utf-8").read()
+
+
+def test_vision_installers_check_positive_and_negative():
+    sh, ps, helper = _t(cip.SH), _t(cip.PS1), _t(cip.HELPER)
+    assert cip.vision_installers_ok(sh, ps, helper)
+    assert not cip.vision_installers_ok(sh.replace("GITHUB_ACTIONS", "X"), ps, helper)
+    assert not cip.vision_installers_ok(sh, ps.replace("GITHUB_ACTIONS", "X"), helper)
+    assert not cip.vision_installers_ok(sh, ps, helper.replace("GITHUB_ACTIONS", "X"))
+    assert not cip.vision_installers_ok(sh, ps.replace("Get-AuthenticodeSignature", "Nope"), helper)
+    assert not cip.vision_installers_ok(sh, ps.replace("$VisionRuntimeFns + ", ""), helper)
+
+
+def test_curl_dl_check():
+    sh = _t(cip.SH)
+    assert cip.curl_dl_ok(sh)
+    assert sh.count("CURL_DL") >= 2
+    assert not cip.curl_dl_ok(sh.replace("--retry 3", "--retry 0"))
+    assert not cip.curl_dl_ok(sh + "\ncurl -fsSL https://x | tar -xz\n")
+
+
+def test_launchers_start_vision_and_kill_8005():
+    sh, bat = _t(cip.LAUNCH_SH), _t(cip.LAUNCH_BAT)
+    assert cip.launchers_vision_ok(sh, bat)
+    assert "local_vision_server.py" in sh and "local_vision_server.py" in bat
+    assert not cip.launchers_vision_ok(sh, bat.replace("8004 8005", "8004"))
+    assert not cip.launchers_vision_ok(sh.replace("local_vision_server", "x"), bat)
+
+
+def test_helper_vision_check():
+    helper = _t(cip.HELPER)
+    assert cip.helper_vision_ok(helper)
+    assert not cip.helper_vision_ok(helper.replace("8000, 8001, 8002, 8003, 8004, 8005", "8000, 8001, 8002, 8003, 8004"))
+    assert not cip.helper_vision_ok(helper + "\nAuthorization = 1\n")
+
+
+def test_no_tokens_anywhere_in_installers():
+    for name in os.listdir(os.path.join(REPO, "installers")):
+        p = os.path.join(REPO, "installers", name)
+        if os.path.isfile(p) and name.endswith((".py", ".sh", ".ps1", ".bat", ".command")):
+            text = open(p, encoding="utf-8-sig").read()
+            assert "GHCR_READ_TOKEN" not in text and "docker login" not in text, name

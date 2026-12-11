@@ -5,6 +5,10 @@
 set -eo pipefail
 
 fail() { echo "[ERROR] $*" >&2; exit 1; }
+# Time-boxed, retried download to a file (never piped into tar: a retry mid-stream would corrupt it).
+CURL_DL() { # CURL_DL <url> <out-file>
+    curl -fsSL --connect-timeout 30 --max-time 900 --retry 3 --retry-delay 5 -o "$2" "$1"
+}
 trap 'echo "[ERROR] インストールが失敗しました (line $LINENO)。上記のエラー出力を確認してください。" >&2' ERR
 
 echo "============================================================"
@@ -46,8 +50,10 @@ echo "[STEP] インストールディレクトリを構成しています... ($I
 
 # 5. Download the source (services, config, installers)
 echo "[STEP] ソースコードをダウンロードしています..."
-curl -fsSL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main \
-    | tar -xz -C "$SOURCE_DIR" --strip-components=1
+SRC_TAR="$INSTALL_DIR/source.tar.gz"
+CURL_DL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main "$SRC_TAR" || fail "ソースコードのダウンロードに失敗しました"
+tar -xz -C "$SOURCE_DIR" --strip-components=1 -f "$SRC_TAR"
+rm -f "$SRC_TAR"
 rm -rf "$SOURCE_DIR/models"
 ln -s "$MODELS_DIR" "$SOURCE_DIR/models"
 
@@ -96,9 +102,24 @@ SERVER_ENV="$SOURCE_DIR/georhizome-ai-source/server/.env"
 "$VENV_PYTHON" "$HELPER" write-env --env "$SERVER_ENV"
 "$VENV_PYTHON" "$HELPER" migrate --env "$SERVER_ENV"
 
-# 9. Default models: LLM GGUF -> storage/models, embedder + reranker -> default HF cache
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "[INFO] CI 環境のため、画像理解 (vision) モデルと llama.cpp の取得はスキップされます。"
+fi
+
+# 9. Default models: LLM GGUF -> storage/models, embedder + reranker -> default HF cache.
+# The helper also fetches the optional vision model + llama.cpp macos-arm64 (Metal) build: warn-only,
+# exit 0 on failure, skipped when CI / GITHUB_ACTIONS is set. Only the core models are fatal (3 tries).
 echo "[STEP] デフォルトのAIモデルをダウンロードしています (初期化用)..."
-"$VENV_PYTHON" "$SOURCE_DIR/installers/georhizome_setup.py" download --models-dir "$MODELS_DIR" || { echo "[ERROR] モデルのダウンロードに失敗しました"; exit 1; }
+DL_OK=0
+for attempt in 1 2 3; do
+    if "$VENV_PYTHON" "$SOURCE_DIR/installers/georhizome_setup.py" download --models-dir "$MODELS_DIR"; then
+        DL_OK=1
+        break
+    fi
+    echo "[WARN] モデルのダウンロードを再試行します ($attempt/3)"
+    sleep 5
+done
+[ "$DL_OK" = "1" ] || { echo "[ERROR] モデルのダウンロードに失敗しました"; exit 1; }
 
 # 10. Launcher + OTA updater
 cp "$SOURCE_DIR/installers/start_georhizome.command" "$INSTALL_DIR/start_georhizome.command"
@@ -109,17 +130,22 @@ cat << 'EOF_UPDATE' > "$INSTALL_DIR/update_georhizome.command"
 set -eo pipefail
 trap 'echo "[ERROR] アップデートに失敗しました (line $LINENO)。" >&2; sleep 10' ERR
 GR="$HOME/.georhizome"
+CURL_DL() { # CURL_DL <url> <out-file>: time-boxed, 3 retries, file (not pipe)
+    curl -fsSL --connect-timeout 30 --max-time 900 --retry 3 --retry-delay 5 -o "$2" "$1"
+}
 echo "------------------------------------------------------------"
 echo "[INFO] GeoRhizome AI のアップデートを確認しています..."
 cd "$GR"
 echo "[INFO] ネイティブAIエンジンのアップデートを確認しています..."
-curl -fsSL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main \
-    | tar -xz -C "$GR/source" --strip-components=1
+CURL_DL https://api.github.com/repos/BAIZ1D/GeoRhizome_AI-LTS/tarball/main "$GR/source.tar.gz"
+tar -xz -C "$GR/source" --strip-components=1 -f "$GR/source.tar.gz"
+rm -f "$GR/source.tar.gz"
 # Refresh the compose file from the shipped template (restart "no", D-01) before pulling.
 cp "$GR/source/installers/georhizome-compose.yml" "$GR/docker-compose.yml"
 docker compose pull
 cp "$GR/source/installers/start_georhizome.command" "$GR/start_georhizome.command"
 chmod +x "$GR/start_georhizome.command"
+# Also refreshes the optional vision model + llama.cpp (warn-only, exit 0 on failure).
 "$GR/source/.venv/bin/python3" "$GR/source/installers/georhizome_setup.py" download --models-dir "$GR/storage/models" || { echo "[ERROR] model download failed"; exit 1; }
 "$GR/source/.venv/bin/python3" "$GR/source/installers/georhizome_setup.py" migrate --env "$GR/source/georhizome-ai-source/server/.env"
 echo ""

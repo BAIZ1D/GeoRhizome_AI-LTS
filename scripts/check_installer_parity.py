@@ -211,11 +211,58 @@ def checks() -> List[Tuple[str, Callable[[], bool]]]:
             json.loads(_read(os.path.join(REPO, "config", "app_config.json"))),
             json.loads(_read(os.path.join(REPO, "config", "model_catalog.json"))))),
         ("OTA updaters download models before migrate", lambda: _ota_download_first(sh, ps)),
+        ("vision/VC++ steps optional, CI-skipped, shared by installer and updater", lambda: vision_installers_ok(sh, ps, _read(HELPER))),
+        ("install.sh CURL_DL time-boxed retry helper", lambda: curl_dl_ok(sh)),
+        ("launchers start vision supervisor and kill 8005", lambda: launchers_vision_ok(_read(LAUNCH_SH), _read(LAUNCH_BAT))),
+        ("helper: VISION_BASE_PATH, WATCHDOG_PORTS has 8005, no tokens", lambda: helper_vision_ok(_read(HELPER))),
         ("OTA updaters migrate .env", lambda: all("georhizome_setup.py" in t and " migrate" in t for t in both.values())),
         ("compose template single source", compose_single_source),
         ("compose restart no (D-01)", compose_restart_no),
         ("nested georhizome-ai-source/services removed", lambda: not os.path.exists(os.path.join(REPO, "georhizome-ai-source", "services"))),
     ]
+
+
+def vision_installers_ok(sh: str, ps: str, helper: str) -> bool:
+    """Phase 21 (D4/D17, R3): vision/VC++ provisioning is optional, CI-skipped and token-free."""
+    ok = all("GITHUB_ACTIONS" in t for t in (sh, ps, helper))  # CI skip in every layer
+    ok = ok and "GEORHIZOME_SKIP_VISION" in helper and "download_vision" in helper
+    ok = ok and "[WARN]" in helper and "def download_vision" in helper
+    ok = ok and "vc_redist" in ps and "Get-AuthenticodeSignature" in ps and "Install-VcRuntime" in ps
+    # the OTA updater block reuses the same runtime functions and runs the same download step
+    j = ps.find("$UpdatePs1 = @'")
+    upd = ps[j:ps.find("\n'@", j)] if j >= 0 else ""
+    ok = ok and "Install-VcRuntime" in upd and "$VisionRuntimeFns + " in ps
+    return ok
+
+
+def curl_dl_ok(sh: str) -> bool:
+    """install.sh: time-boxed CURL_DL (defined, used for the tarball in installer and updater), no piped retries."""
+    i = sh.find("update_georhizome")
+    return (
+        "CURL_DL()" in sh
+        and sh.count("CURL_DL ") >= 2
+        and "--max-time" in sh and "--retry 3" in sh
+        and i >= 0 and "CURL_DL" in sh[i:]
+        and not re.search(r"curl[^\n]*\|\s*tar", sh)
+    )
+
+
+def launchers_vision_ok(sh_launcher: str, bat_launcher: str) -> bool:
+    """Both launchers start the lazy vision supervisor and tear down port 8005 (B2)."""
+    m = re.search(r"for %%P in \(([^)]*)\) do call :kill_port", bat_launcher)
+    ports = m.group(1).split() if m else []
+    return (
+        "local_vision_server" in sh_launcher and "local_vision_server" in bat_launcher
+        and "8005" in ports and "8005" in sh_launcher
+    )
+
+
+def helper_vision_ok(helper: str) -> bool:
+    return (
+        "VISION_BASE_PATH" in helper
+        and re.search(r"WATCHDOG_PORTS[^=\n]*=\s*\([^)]*8005", helper) is not None
+        and not re.search(r"Authorization|GHCR_READ_TOKEN|docker login", helper)
+    )
 
 
 def _ota_download_first(sh: str, ps: str) -> bool:

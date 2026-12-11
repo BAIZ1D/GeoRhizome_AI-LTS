@@ -71,6 +71,67 @@ function Save-Download([string]$Uri, [string]$OutFile) {
     }
 }
 
+$VisionRuntimeFns = @'
+# Image understanding runtime (phase 21, R3): optional. llama.cpp's win-cpu-x64 build needs the
+# Visual C++ 2015-2022 x64 runtime (without it llama-server exits 0xC0000135). Any failure only
+# warns; the installer/updater still succeeds and uploads keep using standard OCR.
+function Test-VisionSkipped {
+    return [bool]($env:CI -or $env:GITHUB_ACTIONS -or $env:GR_CI -or $env:GEORHIZOME_SKIP_VISION)
+}
+
+# Same time box and retries as Save-Download, but returns $false instead of stopping.
+function Save-DownloadOptional([string]$Uri, [string]$OutFile) {
+    for ($Try = 1; $Try -le 3; $Try++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing -TimeoutSec 900
+            return $true
+        } catch {
+            Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+            if ($Try -eq 3) { return $false }
+            Start-Sleep -Seconds 5
+        }
+    }
+    return $false
+}
+
+function Install-VcRuntime([string]$WorkDir) {
+    try {
+        $Key = "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+        $Present = (Get-ItemProperty -Path $Key -Name Installed -ErrorAction SilentlyContinue).Installed
+        if ($Present -eq 1) {
+            Write-Host "[INFO] Visual C++ ランタイムを確認しました。"
+            return
+        }
+        Write-Host "[STEP] 画像理解に必要な Visual C++ ランタイムをインストールしています..." -ForegroundColor Gray
+        $Exe = "$WorkDir\vc_redist.x64.exe"
+        if (-not (Save-DownloadOptional "https://aka.ms/vc14/vc_redist.x64.exe" $Exe)) {
+            Write-Warning "Visual C++ ランタイムをダウンロードできませんでした。画像理解は無効のまま、通常の文字認識で動作します。"
+            return
+        }
+        $Sig = Get-AuthenticodeSignature -FilePath $Exe
+        if ($Sig.Status -ne "Valid" -or $Sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
+            Remove-Item $Exe -Force -ErrorAction SilentlyContinue
+            Write-Warning "Visual C++ ランタイムの署名を確認できませんでした。インストールを中止します。"
+            return
+        }
+        $Admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $VcArgs = @("/install", "/quiet", "/norestart")
+        if ($Admin) {
+            $Proc = Start-Process -FilePath $Exe -ArgumentList $VcArgs -Wait -PassThru
+        } else {
+            $Proc = Start-Process -FilePath $Exe -ArgumentList $VcArgs -Wait -PassThru -Verb RunAs
+        }
+        Remove-Item $Exe -Force -ErrorAction SilentlyContinue
+        if (($Proc.ExitCode -ne 0) -and ($Proc.ExitCode -ne 3010)) {
+            Write-Warning "Visual C++ ランタイムのインストールに失敗しました (exit code $($Proc.ExitCode))。画像理解は通常の文字認識に切り替わります。"
+        }
+    } catch {
+        Write-Warning "Visual C++ ランタイムの処理をスキップしました: $($_.Exception.Message)"
+    }
+}
+'@
+Invoke-Expression $VisionRuntimeFns
+
 function Get-Source([string]$Destination) {
     $Zip = "$INSTALL_DIR\repo.zip"
     $Tmp = "$INSTALL_DIR\temp_extract"
@@ -287,7 +348,15 @@ $ServerEnv = "$SourceDir\georhizome-ai-source\server\.env"
 Invoke-Native "server\.env の生成に失敗しました" { & $VenvPy $Helper write-env --env $ServerEnv }
 Invoke-Native "設定の移行に失敗しました" { & $VenvPy $Helper migrate --env $ServerEnv }
 
-# 9. Default models: LLM GGUF -> storage\models, embedder + reranker -> default HF cache
+# 8b. Image understanding runtime (optional, R3): skipped in CI; failures only warn.
+if (Test-VisionSkipped) {
+    Write-Host "[INFO] CI 環境のため、画像理解ランタイムの準備をスキップします。" -ForegroundColor Gray
+} else {
+    Install-VcRuntime $INSTALL_DIR
+}
+
+# 9. Default models: LLM GGUF -> storage\models, embedder + reranker -> default HF cache.
+# The helper also fetches the optional vision model + llama.cpp (warn-only, rc 0, skipped in CI).
 Write-Host "[STEP] デフォルトのAIモデルをダウンロードしています (初期化用)..." -ForegroundColor Gray
 Invoke-Native "モデルのダウンロードに失敗しました" { & $VenvPy "$SourceDir\installers\georhizome_setup.py" download --models-dir $ModelsDir }
 
@@ -317,6 +386,7 @@ try {
     docker compose pull; Check "docker compose pull"
     $Bat = [System.IO.File]::ReadAllText("$GR\source\installers\start_georhizome.bat") -replace "`r?`n", "`r`n"
     [System.IO.File]::WriteAllText("$GR\start_georhizome.bat", $Bat, $Utf8NoBom)
+    if (-not (Test-VisionSkipped)) { Install-VcRuntime $GR }
     & "$GR\source\.venv\Scripts\python.exe" "$GR\source\installers\georhizome_setup.py" download --models-dir "$GR\storage\models"; Check "download"
     & "$GR\source\.venv\Scripts\python.exe" "$GR\source\installers\georhizome_setup.py" migrate --env "$GR\source\georhizome-ai-source\server\.env"; Check "migrate"
     Write-Host "[SUCCESS] アップデートが完了しました！ GeoRhizome AI を一度閉じて、再度起動してください。" -ForegroundColor Green
@@ -324,7 +394,8 @@ try {
     Write-Host "[ERROR] アップデートに失敗しました: $($_.Exception.Message)" -ForegroundColor Red
 }
 '@
-[System.IO.File]::WriteAllText("$INSTALL_DIR\update_georhizome.ps1", $UpdatePs1, [System.Text.UTF8Encoding]::new($true))
+# The updater reuses the same vision runtime functions (defined once above).
+[System.IO.File]::WriteAllText("$INSTALL_DIR\update_georhizome.ps1", $VisionRuntimeFns + "`n" + $UpdatePs1, [System.Text.UTF8Encoding]::new($true))
 $UpdateBat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0update_georhizome.ps1`"`r`npause`r`n"
 [System.IO.File]::WriteAllText("$INSTALL_DIR\update_georhizome.bat", $UpdateBat, $Utf8NoBom)
 

@@ -82,7 +82,7 @@ def test_taskkill_on_all_ports():
     assert "LISTENING" in txt
     m = re.search(r"for %%\w in \(([\d ]+)\) do call :kill_port", txt)
     assert m, "shutdown loop calling :kill_port missing"
-    assert m.group(1).split() == ["8000", "8001", "8002", "8003", "8004"]
+    assert m.group(1).split() == ["8000", "8001", "8002", "8003", "8004", "8005"]
     assert re.search(r"call :kill_port 8003", txt)
 
 
@@ -147,3 +147,10 @@ def test_teardown_writes_shutdown_done_last():
     done = next(i for i in range(sd, len(lines)) if re.search(r'>\s*"%GR%\\shutdown\.done"', lines[i]))
     exit_ = next(i for i in range(sd, len(lines)) if lines[i].strip().lower().startswith("exit /b"))
     assert sd < down < kill < done < exit_
+
+
+def test_vision_supervisor_started_lazily_and_torn_down():
+    txt = BAT.read_text(encoding="utf-8")
+    assert re.search(r'start "" /b "%PY%" "%SRC%\\services\\local_vision_server\.py" > "%LOGS%\\vision\.log"', txt)
+    assert "8005" in re.search(r"for %%\w in \(([\d ]+)\) do call :kill_port", txt).group(1).split()
+    assert "call :kill_port 8105" in txt  # the supervisor's llama-server child

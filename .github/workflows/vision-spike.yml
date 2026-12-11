@@ -72,6 +72,12 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR"
           $p = Start-Process -FilePath $exe -ArgumentList @("/S", "/D=$dir") -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "tesseract install failed: $($p.ExitCode)" }
+          # NSIS re-launches itself, so -Wait can return early: wait for the binary
+          $deadline = (Get-Date).AddSeconds(300)
+          while (-not (Test-Path (Join-Path $dir "tesseract.exe")) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
+          Start-Sleep -Seconds 5
+          if (-not (Test-Path (Join-Path $dir "tesseract.exe"))) { throw "tesseract.exe missing after install: $dir" }
+          & (Join-Path $dir "tesseract.exe") --version
           Add-Content -Path $env:GITHUB_PATH -Value $dir
           Remove-Item $exe -Force
 

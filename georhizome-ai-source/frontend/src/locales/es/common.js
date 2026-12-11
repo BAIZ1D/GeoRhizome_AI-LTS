@@ -1752,6 +1752,7 @@ const TRANSLATIONS = {
       reranker: "Reranker",
       hfSearch: "HuggingFace Search",
       sparse: "Sparse Search",
+      vision: "Image Understanding",
     },
     quants: {
       all: "All Quants",
@@ -1778,6 +1779,27 @@ const TRANSLATIONS = {
       serve: "Start",
       offload: "Stop and free memory",
       memoryNote: "Loads on demand; stopping it releases its memory.",
+    },
+    vision: {
+      title: "Image understanding model",
+      description:
+        "Reads text in pictures and figures embedded in PDFs at upload time (scanned pages use standard text recognition). Loaded only while in use to save memory.",
+      download: "Download",
+      serve: "Start",
+      offload: "Release",
+      status: {
+        unloaded: "Not loaded",
+        loading: "Loading",
+        idle: "Idle",
+        busy: "Processing",
+        missingBinary: "Runtime not installed",
+        missingRuntime: "Visual C++ runtime missing",
+      },
+      hint: "Image understanding can slow uploads.",
+      statusLabel: "Status",
+      filesReady: "Model files ready",
+      filesMissing: "Model files not downloaded",
+      downloadStarted: "Download started. This may take a few minutes.",
     },
   },
   knowledgeSync: {

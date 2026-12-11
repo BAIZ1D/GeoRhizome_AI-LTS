@@ -18,13 +18,14 @@ import {
   ArrowsOut,
   Lightning,
   Trash,
+  Eye,
 } from "@phosphor-icons/react";
 import { isMobile } from "react-device-detect";
 
 export default function TextSizeMenu() {
   const { t } = useTranslation();
   const [showWindow, setShowWindow] = useState(false);
-  const [activeTab, setActiveTab] = useState("current"); // current, generative, embedding, reranker, sparse, hf_search
+  const [activeTab, setActiveTab] = useState("current"); // current, generative, embedding, reranker, sparse, vision, hf_search
   const [hardware, setHardware] = useState(null);
   const [catalog, setCatalog] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -90,6 +91,7 @@ export default function TextSizeMenu() {
         "embedding",
         "reranker",
         "sparse",
+        "vision",
       ].includes(activeTab)
         ? activeTab
         : "generative";
@@ -171,6 +173,42 @@ export default function TextSizeMenu() {
     } catch (e) {
       console.error("Error deleting file:", e);
     }
+  };
+
+  const handleVisionDownload = async (repoId) => {
+    setOnboardingStatus(
+      t("modelHub.vision.downloadStarted", {
+        defaultValue: "Download started. This may take a few minutes.",
+      })
+    );
+    try {
+      const res = await fetch("/api/hardware/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: "vision", repo_id: repoId }),
+      });
+      const data = await res.json();
+      if (!["started", "downloading"].includes(data.status)) {
+        setOnboardingStatus("");
+        alert(data.error || data.detail || data.message || "Download failed");
+        return;
+      }
+      setTimeout(() => setOnboardingStatus(""), 6000);
+      fetchData(true);
+    } catch (e) {
+      console.error("Error downloading vision model:", e);
+      setOnboardingStatus("");
+    }
+  };
+
+  // Vision supervisor status key for modelHub.vision.status.*
+  const visionStatusKey = (vs) => {
+    if (vs.state === "missing_vcredist") return "missingRuntime";
+    if (vs.binary_present === false) return "missingBinary";
+    if (!vs.alive) return "unloaded";
+    if (vs.state === "loading") return "loading";
+    if (vs.state === "loaded") return vs.busy ? "busy" : "idle";
+    return "unloaded";
   };
 
   const handleOffload = async (category) => {
@@ -440,6 +478,13 @@ export default function TextSizeMenu() {
                   icon: MagnifyingGlass,
                 },
                 {
+                  id: "vision",
+                  label: t("modelHub.tabs.vision", {
+                    defaultValue: "Image Understanding",
+                  }),
+                  icon: Eye,
+                },
+                {
                   id: "hf_search",
                   label: t("modelHub.tabs.hfSearch", {
                     defaultValue: "HuggingFace Search",
@@ -471,6 +516,7 @@ export default function TextSizeMenu() {
             {/* Dynamic Filter Tools */}
             {activeTab !== "hf_search" &&
               activeTab !== "sparse" &&
+              activeTab !== "vision" &&
               activeTab !== "current" &&
               activeTab !== "downloaded" && (
                 <div className="flex items-center justify-between gap-x-2 pb-2.5 pt-1">
@@ -791,6 +837,117 @@ export default function TextSizeMenu() {
                         {t("modelHub.sparse.memoryNote", {
                           defaultValue:
                             "Loads on demand; stopping it releases its memory.",
+                        })}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : activeTab === "vision" ? (
+              <div className="grid grid-cols-1 gap-3">
+                {(catalog?.vision || []).map((item, idx) => {
+                  const vs = activeProcesses.vision || {};
+                  const isRunning = !!vs.alive;
+                  const statusKey = visionStatusKey(vs);
+                  const filesReady = vs.files_present ?? item.files_present;
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-4 rounded-xl border space-y-2 ${
+                        isRunning
+                          ? "bg-[#7bbd34]/10 border-[#7bbd34]/40"
+                          : "bg-white/[0.02] border-white/10"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-x-2">
+                          <Eye size={18} className="text-[#7bbd34]" />
+                          <h4 className="text-xs font-bold text-white tracking-tight">
+                            {t("modelHub.vision.title", {
+                              defaultValue: "Image understanding model",
+                            })}
+                          </h4>
+                          <span className="text-[9px] px-2 py-0.5 rounded bg-[#7bbd34]/10 text-[#7bbd34] border border-[#7bbd34]/30 font-mono">
+                            PORT {vs.port || 8005}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-x-2">
+                          {!filesReady && (
+                            <button
+                              onClick={() => handleVisionDownload(item.repo_id)}
+                              className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white font-semibold text-xs rounded-xl flex items-center gap-x-1 transition-colors border-none cursor-pointer"
+                            >
+                              <DownloadSimple size={13} />{" "}
+                              {t("modelHub.vision.download", {
+                                defaultValue: "Download",
+                              })}
+                            </button>
+                          )}
+                          {isRunning ? (
+                            <button
+                              onClick={() => handleOffload("vision")}
+                              className="px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 font-semibold text-xs rounded-xl flex items-center gap-x-1 transition-colors border-none cursor-pointer"
+                            >
+                              <Stop size={13} />{" "}
+                              {t("modelHub.vision.offload", {
+                                defaultValue: "Release",
+                              })}
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                handleServe("vision", item.repo_id, item.quant)
+                              }
+                              className="px-3 py-1.5 bg-[#7bbd34] hover:bg-[#90d441] text-[#050609] font-bold text-xs rounded-xl flex items-center gap-x-1 transition-colors border-none cursor-pointer"
+                            >
+                              <Play size={13} />{" "}
+                              {t("modelHub.vision.serve", {
+                                defaultValue: "Start",
+                              })}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 leading-normal">
+                        {t("modelHub.vision.description", {
+                          defaultValue:
+                            "Reads text in pictures and figures embedded in PDFs at upload time (scanned pages use standard text recognition). Loaded only while in use to save memory.",
+                        })}
+                      </p>
+                      <div className="text-xs text-white font-mono">
+                        {vs.model_id || item.repo_id}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 font-mono">
+                        {t("modelHub.vision.statusLabel", {
+                          defaultValue: "Status",
+                        })}
+                        :{" "}
+                        <strong
+                          className={
+                            statusKey === "missingBinary" ||
+                            statusKey === "missingRuntime"
+                              ? "text-red-400"
+                              : isRunning
+                                ? "text-[#7bbd34]"
+                                : "text-zinc-300"
+                          }
+                        >
+                          {t(`modelHub.vision.status.${statusKey}`, {
+                            defaultValue: statusKey,
+                          })}
+                        </strong>
+                        {" · "}
+                        {filesReady
+                          ? t("modelHub.vision.filesReady", {
+                              defaultValue: "Model files ready",
+                            })
+                          : t("modelHub.vision.filesMissing", {
+                              defaultValue: "Model files not downloaded",
+                            })}
+                      </div>
+                      <p className="text-[10px] text-zinc-500">
+                        {t("modelHub.vision.hint", {
+                          defaultValue: "Image understanding can slow uploads.",
                         })}
                       </p>
                     </div>

@@ -1748,6 +1748,7 @@ const TRANSLATIONS = {
       embedder: "埋め込みモデル",
       reranker: "リランカー",
       sparse: "スパース検索",
+      vision: "画像理解",
       hfSearch: "HuggingFace 検索",
     },
     sparse: {
@@ -1760,6 +1761,27 @@ const TRANSLATIONS = {
       offload: "停止してメモリを解放",
       memoryNote:
         "必要なときに読み込まれます。停止するとメモリが解放されます。",
+    },
+    vision: {
+      title: "画像理解モデル",
+      description:
+        "アップロード時にPDFに埋め込まれた画像や図の文字を読み取ります（スキャンページは通常の文字認識で処理します）。メモリ節約のため、使用時のみ読み込まれます。",
+      download: "ダウンロード",
+      serve: "起動",
+      offload: "解放",
+      status: {
+        unloaded: "未ロード",
+        loading: "ロード中",
+        idle: "待機中",
+        busy: "処理中",
+        missingBinary: "実行ファイルが未導入です",
+        missingRuntime: "Visual C++ ランタイムが見つかりません",
+      },
+      hint: "画像理解はアップロードを遅くすることがあります。",
+      statusLabel: "状態",
+      filesReady: "モデルファイルあり",
+      filesMissing: "モデルファイル未ダウンロード",
+      downloadStarted: "ダウンロードを開始しました。数分かかる場合があります。",
     },
     quants: {
       all: "すべての量子化",

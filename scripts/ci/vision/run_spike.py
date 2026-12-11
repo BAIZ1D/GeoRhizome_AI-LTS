@@ -21,6 +21,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -222,7 +223,7 @@ def server_flags(exe: Path) -> Dict[str, bool]:
     r = subprocess.run([str(exe), "--help"], capture_output=True, text=True, timeout=120)
     text = (r.stdout or "") + (r.stderr or "")
     names = ["--mmproj", "--image-min-tokens", "--image-max-tokens", "--no-webui", "-np", "-t", "-c",
-             "--repeat-penalty", "--presence-penalty", "--top-k", "--jinja", "--no-mmproj-offload"]
+             "--repeat-penalty", "--presence-penalty", "--top-k", "--jinja", "--no-mmproj-offload", "--cache-ram"]
     return {n: (n in text) for n in names}
 
 
@@ -239,6 +240,9 @@ class Server:
             args += ["--image-max-tokens", str(image_max)]
         if flags.get("--no-webui"):
             args += ["--no-webui"]
+        if flags.get("--cache-ram"):
+            args += ["--cache-ram", "0"]  # one-shot OCR: the host prompt cache only inflates RSS (measured 3.3 -> 6.6 GB)
+        self._wait_port_free(s["host"], s["port"])
         self.log = open(logdir / "llama-server.log", "wb")
         t = time.monotonic()
         self.proc = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, **detached_popen_kwargs())
@@ -246,6 +250,19 @@ class Server:
         self.sampler.start()
         self.load_ms = 0.0
         self._wait_health(t, logdir)
+
+    @staticmethod
+    def _wait_port_free(host: str, port: int, timeout: float = 90.0) -> None:
+        import socket
+
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with socket.socket() as sk:
+                sk.settimeout(1)
+                if sk.connect_ex((host, port)) != 0:
+                    return
+            time.sleep(1)
+        raise RuntimeError(f"port {port} still in use after {timeout}s")
 
     def _wait_health(self, t: float, logdir: Path) -> None:
         deadline = time.monotonic() + CFG["server"]["health_timeout_s"]
@@ -272,7 +289,7 @@ class Server:
             "messages": [{"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
                 {"type": "text", "text": prompt}]}],
-            "max_tokens": max_tokens, "stream": False, **sampling,
+            "max_tokens": max_tokens, "stream": False, "cache_prompt": False, **sampling,
         }
         req = urllib.request.Request(self.base + "/v1/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
@@ -291,6 +308,11 @@ class Server:
         self.sampler.stop()
         try:
             kill_process_tree(self.proc.pid)
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()  # SIGTERM was ignored (slow unload): force
+                self.proc.wait(timeout=30)
         finally:
             self.log.close()
 
@@ -319,7 +341,7 @@ def prepare_small(img: Image.Image) -> Optional[Image.Image]:
     return img
 
 
-def build_items(doc: Any, refs: Dict[str, Any]) -> List[Dict[str, Any]]:
+def build_items(doc: Any, refs: Dict[str, Any], bands: int = 1) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     dpi = CFG["dpi"]
     tiling = CFG["tiling"]
@@ -339,9 +361,13 @@ def build_items(doc: Any, refs: Dict[str, Any]) -> List[Dict[str, Any]]:
             ov = int(full.width * tiling["overlap_pct"] / 100)
             w = full.width // n
             tiles = []
-            for k in range(n - 1, -1, -1):  # right half first (vertical text reads right to left)
+            oy = int(full.height * tiling["overlap_pct"] / 100) if bands > 1 else 0
+            bh = full.height // bands
+            for k in range(n - 1, -1, -1):  # right page first, then left; bands top to bottom
                 x0, x1 = max(0, k * w - ov), min(full.width, (k + 1) * w + ov)
-                tiles.append(full.crop((x0, 0, x1, full.height)))
+                for b in range(bands):
+                    y0, y1 = max(0, b * bh - oy), min(full.height, (b + 1) * bh + oy) if b < bands - 1 else full.height
+                    tiles.append(full.crop((x0, y0, x1, y1)))
             items.append({"id": iid, "cls": "scanned", "kind": "scanned_tile", "ref": it["reference_text"],
                           "images": tiles, "area_px": full.width * full.height, "page_index": it["page_index"]})
         elif iid == "soil20_table":
@@ -374,8 +400,13 @@ def pipeline_pages(pdf: Path, mop: Any) -> Dict[int, str]:
     return out
 
 
-def score(ref: str, hyp: str) -> Dict[str, float]:
-    return {"cer": metrics.cer(ref, hyp), "bag_cer": metrics.bag_cer(ref, hyp),
+def score(ref: str, hyp: str, cls: str = "picture_text") -> Dict[str, float]:
+    """Scanned spreads use coverage CER: the 21-01 spread references transcribe only part of each page
+    (measured: hypothesis 2-3x longer than ref), so full-page CER would penalise correct extra text.
+    Applied identically to the VLM and to the Tesseract baseline; full CER is kept as cer_full."""
+    full = metrics.cer(ref, hyp)
+    cer = metrics.cer_cover(ref, hyp) if cls == "scanned" else full
+    return {"cer": cer, "cer_full": full, "bag_cer": metrics.bag_cer(ref, hyp),
             "out_ref_rate": metrics.out_of_ref_rate(ref, hyp)}
 
 
@@ -433,8 +464,8 @@ def timing_probe(first_item_s: float, items: List[Dict[str, Any]], budget: Dict[
 
 
 # ---------------------------------------------------------------- variant execution
-def variant_name(llm: str, imax: int, samp: str) -> str:
-    return f"{llm}_i{imax}_{samp}"
+def variant_name(llm: str, imax: int, samp: str, bands: int = 1) -> str:
+    return f"{llm}_i{imax}_{samp}" + (f"_b{bands}" if bands > 1 else "")
 
 
 def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: str, base: Dict[str, Dict[str, Any]],
@@ -466,7 +497,13 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
                                  "repeat_penalty": 1.15}, maxtok, srv_timeout)
                     enc += r["encode_ms"]; dec += r["decode_ms"]; tokens = r["tokens"]; text = r["text"]
                 except Exception as exc:  # noqa: BLE001 timeout / server error counts as failure at full timeout
-                    log(f"{name} {it['id']} tile{ti} failed: {type(exc).__name__}")
+                    detail = ""
+                    if isinstance(exc, urllib.error.HTTPError):
+                        try:
+                            detail = f" http={exc.code} body={exc.read()[:200]!r}"  # server error text, no document content
+                        except Exception:  # noqa: BLE001
+                            detail = f" http={exc.code}"
+                    log(f"{name} {it['id']} tile{ti} failed: {type(exc).__name__}{detail}")
                     enc, dec, fail = srv_timeout * 1000.0, 0.0, True
                     break
                 loop = metrics.has_loop(text, guard["min_repeat_len"], guard["max_repeat_len"], guard["min_repeats"])
@@ -488,7 +525,7 @@ def run_variant(srv: Server, name: str, items: List[Dict[str, Any]], samp_name: 
             out.write(json.dumps(row) + "\n"); out.flush()
         if it["cls"] == "scanned":
             joined = "".join(hyps)
-            sc = score(it["ref"], joined)
+            sc = score(it["ref"], joined, "scanned")
             srow = {"item": it["id"], "cls": "scanned", "variant": name, "runner": runner,
                     **{k: round(v, 5) for k, v in sc.items()}}
             rows.append(srow)
@@ -532,6 +569,7 @@ def main() -> int:
     refs = json.loads((bundle / CFG["refs_member"]).read_text(encoding="utf-8"))
     doc = fitz.open(str(bundle / CFG["pdf_member"]))
     items = build_items(doc, refs)
+    items_by_bands: Dict[int, List[Dict[str, Any]]] = {1: items}
     log("items: " + ", ".join(f"{i['id']}:{i['cls']}" for i in items))
     skipped = [i["id"] for i in items if i["cls"] == "marker_skipped"]
     (outd / "item_policy.json").write_text(json.dumps({"skipped_by_policy": skipped, "n_items": len(items),
@@ -555,10 +593,14 @@ def main() -> int:
                 hyp = pages.get(it["page_index"], "")
             else:
                 continue
-            cer = metrics.cer(it["ref"], hyp)
+            bsc = score(it["ref"], hyp, it["cls"])
+            cer = bsc["cer"]
+            if it["cls"] == "native":
+                cer = bsc["cer_full"]
             base[it["id"]] = {"cer": cer, "hyp": hyp}
             bf.write(json.dumps({"item": it["id"], "cls": it["cls"], "variant": "baseline", "runner": a.runner,
-                                 "cer": round(cer, 5), "out_ref_rate": round(metrics.out_of_ref_rate(it["ref"], hyp), 5)}) + "\n")
+                                 "cer": round(cer, 5), "cer_full": round(bsc["cer_full"], 5),
+                                 "out_ref_rate": round(bsc["out_ref_rate"], 5)}) + "\n")
     log("baseline done")
 
     # ----- p14 geometry edges (21-06; no re-implementation)
@@ -584,14 +626,17 @@ def main() -> int:
     derived = {"per_variant_min": float(budget["estimate_per_variant_min"]), "max_minutes": float(budget["max_minutes"])}
     results: Dict[str, float] = {}
     plan: List[Tuple[str, str, int, str]] = []
+    base_variants_done = set()
     stage_a, stage_b = CFG["stages"]
     for llm in stage_a["grid"]["llm"]:
         for imax in stage_a["grid"]["image_max_tokens"]:
             for samp in stage_a["grid"]["sampling"]:
                 plan.append(("A", llm, imax, samp))
 
-    def execute(stage: str, llm: str, imax: int, samp: str, mmproj_key: str, out, calib) -> None:
-        name = variant_name(llm, imax, samp)
+    def execute(stage: str, llm: str, imax: int, samp: str, mmproj_key: str, out, calib, bands: int = 1) -> None:
+        name = variant_name(llm, imax, samp, bands)
+        if bands not in items_by_bands:
+            items_by_bands[bands] = build_items(doc, refs, bands)
         est = derived["per_variant_min"]
         elapsed = (time.monotonic() - T0) / 60
         if elapsed + est * 1.1 > derived["max_minutes"]:
@@ -601,12 +646,22 @@ def main() -> int:
             log(f"{name} not_evaluated ({row['reason']})")
             return
         t_start = time.monotonic()
-        srv = Server(exe, models[f"llm_{llm}"], models[mmproj_key], CFG["image_min_tokens"], imax, flags, work)
         try:
-            ok, rows = run_variant(srv, name, items, samp, base, refs, doc, a.runner, out, calib,
+            srv = Server(exe, models[f"llm_{llm}"], models[mmproj_key], CFG["image_min_tokens"], imax, flags, work)
+        except Exception as exc:  # noqa: BLE001
+            log(f"{name} server start failed: {str(exc)[:300]}")
+            out.write(json.dumps({"variant": name, "runner": a.runner, "stage": stage, "item": "*",
+                                  "not_evaluated": True, "reason": "server_start_failed"}) + "\n")
+            out.flush()
+            return
+        try:
+            ok, rows = run_variant(srv, name, items_by_bands[bands], samp, base, refs, doc, a.runner, out, calib,
                                    derived["max_minutes"], state)
         finally:
             srv.close()
+        timed = [r for r in rows if "encode_ms" in r]
+        if ok and timed and all(r.get("fallback") and r["encode_ms"] >= CFG["server"]["request_timeout_s"] * 1000 for r in timed):
+            ok = False  # every request failed: not a measurement
         if state.get("probe_event"):
             state["probe_event"] = False
             derived.update(timing_probe(state["probe"], items, budget))
@@ -634,6 +689,8 @@ def main() -> int:
                 if variant_name(win_llm, imax, samp) in results:
                     continue  # stage-A duplicate
                 execute("B", win_llm, imax, samp, stage_b["mmproj"], out, calib)
+        for ex in stage_b.get("extra", []):  # W8 mitigation: column/band tiling (last: lowest priority under budget)
+            execute("B", win_llm, ex["image_max_tokens"], ex["sampling"], stage_b["mmproj"], out, calib, ex["bands"])
     (outd / "summary.json").write_text(json.dumps({"stage_a_winner": winner, "variant_cer": results,
                                                    "derived": derived, "elapsed_min": (time.monotonic() - T0) / 60}, indent=1))
     return 0

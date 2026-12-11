@@ -54,6 +54,8 @@ DEFAULTS: Dict[str, Any] = {
     "busy_marker_path": "~/.georhizome/storage/vision.busy",
     "busy_marker_stale_seconds": 60,
     "peers_unload": [8000, 8001, 8003],
+    "peer_kill_ports": [8003],  # peers without /unload (llama_cpp.server): stopped, never re-served (R1)
+    "prompt_lang": "ja",
     "flowchart_edge_source": "geometry",
 }
 

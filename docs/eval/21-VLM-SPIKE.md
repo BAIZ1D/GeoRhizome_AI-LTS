@@ -80,3 +80,25 @@ No scanned tile met 90 s in any variant (fastest 102.5 s).
 | Peak RSS with `--cache-ram 0` and `cache_prompt: false` | 3.1 to 3.3 GB (without: 3.3 growing to 6.6 GB on ubuntu, first run) |
 | Image tokens per call | strips 1117 to 1241 (floor 1024 forces upscale), tiles 2101 (cap 2048) / 1045 (cap 1024) |
 | Raster images below `min_side_px=150` (16 on soil p15/p17) | 7 text strips upscaled to short side 150 and read exactly (CER 0.0), 9 glyph markers (longest side <= 64 px) skipped |
+
+## Pipeline check (plan 21-10, windows-2025, shipped supervisor + collector pipeline, numbers only)
+
+Run 49459939584 on `6aeb0ea` (workflow `vision-spike.yml`, job `pipeline`). Earlier runs 49447342158 (`dd847a6`) and 49452280371 (`370adf6`) failed on harness defects only (Windows CRLF stdout broke the page regex; edges section compared against vision-off text), fixed in `76349bd` and `6aeb0ea`.
+
+| Check | Result |
+|---|---|
+| `GET :8005/health` before any request | 200, state `unloaded` |
+| Scanned pages (3), vision on vs off | output equal, supervisor stayed `unloaded` (zero VLM requests), wall 129.6 s vs 129.5 s |
+| Native pages p14/p20, vision-off text kept | min covered 1.0 (2 pages) |
+| Flowchart edges section (p14) | present, 12 edges (also emitted with vision off: geometry only) |
+| Picture strips (7), mean CER vision off vs on | 0.39784 vs 0.0 (reduction 1.0, gate 0.3), 7 accepted, 0 dropped |
+| Fallback with supervisor stopped | output equal to vision off |
+| Peak RSS / wall | 3250.6 MB / 23.9 min total |
+
+### photo_max_chars calibration (4 generated photos)
+
+| Measure | Value |
+|---|---|
+| Raw output chars per photo | 88, 65, 84, 200 (all verified with the limit relaxed) |
+| Pipeline accepted chars | 113, 77, 87, 200 (4 of 4 accepted, 0 rejected) |
+| Observed max x 1.5, rounded up to 50 | 300 (config `photo_max_chars` 400 -> 300, `photo_max_chars_calibrated: true`) |

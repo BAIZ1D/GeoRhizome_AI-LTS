@@ -64,6 +64,25 @@ describe("asPdf pipeline invocation", () => {
     }
   });
 
+  it("persists the run's vision flag in the stored document (D10)", async () => {
+    const { writeToServerDocuments } = require("../utils/files");
+    for (const [options, expected] of [
+      [{ vision: { enabled: true } }, true],
+      [{ vision: { enabled: false } }, false],
+      [{}, false],
+    ]) {
+      writeToServerDocuments.mockClear();
+      okExec();
+      await asPdf({
+        fullFilePath: "/tmp/a.pdf",
+        filename: "a.pdf",
+        options: { ...options, absolutePath: true },
+      });
+      const { data } = writeToServerDocuments.mock.calls[0][0];
+      expect(data.vision).toEqual({ enabled: expected });
+    }
+  });
+
   it("falls through to the PDFLoader chain when the pipeline errors or times out", async () => {
     execFile.mockImplementation((cmd, args, opts, cb) =>
       cb(Object.assign(new Error("timed out"), { killed: true }))

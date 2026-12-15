@@ -118,5 +118,5 @@ def test_downloads_cannot_hang():
     for text in (SH, _updater(SH)):
         for line in (l for l in text.splitlines() if re.search(r"\bcurl\b", l)):
             assert all(f in line for f in flags), line
-    assert re.search(r'"\$\{CURL_DL\[@\]\}" -o "\$TD_DEST"', SH)
+    assert re.search(r'CURL_DL "\$TESSDATA_BASE/\$TD_NAME" "\$TD_DEST"', SH)
     assert not re.search(r"curl[^\n|]*\|\s*tar", SH)

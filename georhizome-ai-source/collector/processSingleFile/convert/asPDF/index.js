@@ -153,6 +153,8 @@ async function asPdf({
     wordCount: content.split(/\s+/).length,
     pageContent: content,
     token_count_estimate: tokenizeString(content),
+    // D10: image-understanding flag used for this processing run.
+    vision: { enabled: options?.vision?.enabled === true },
   };
 
   const safeFilename = `${slugify(filename)}-${data.id}`;

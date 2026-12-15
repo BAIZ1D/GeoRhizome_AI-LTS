@@ -131,8 +131,13 @@ def run_pipeline(pdf: Path, vision: bool, base_url: str = BASE) -> Tuple[Dict[in
         last = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["?"])[-1]
         raise RuntimeError(f"pipeline rc={r.returncode} ({last.split(':')[0][:60]})")
     text = r.stdout.decode("utf-8", "replace")
-    pages = {int(m.group(1)): m.group(2) for m in re.finditer(r"<!-- Page (\d+) -->\n(.*?)(?=\n\n<!-- Page \d+ -->|\Z)", text, re.S)}
-    return pages, wall, r.stderr.decode("utf-8", "replace").count("VLM picture dropped")
+    return split_pages(text), wall, r.stderr.decode("utf-8", "replace").count("VLM picture dropped")
+
+
+def split_pages(text: str) -> Dict[int, str]:
+    """page_no -> markdown. Windows text-mode stdout turns \\n into \\r\\n, so normalise first."""
+    text = text.replace("\r\n", "\n")
+    return {int(m.group(1)): m.group(2) for m in re.finditer(r"<!-- Page (\d+) -->\n(.*?)(?=\n\n<!-- Page \d+ -->|\Z)", text, re.S)}
 
 
 def subset(src: Any, indices: List[int], dest: Path) -> Path:
@@ -301,8 +306,8 @@ def main() -> int:
         on_sc, wall_on, _ = run_pipeline(sc_pdf, True)
         _s, h2 = sup.health()
         same = {k: metrics.norm(v) for k, v in off_sc.items()} == {k: metrics.norm(v) for k, v in on_sc.items()}
-        rep.row("scanned_tesseract_only", same and h2.get("state") == "unloaded" and not h2.get("rss_mb"), gating=True,
-                n_pages=len(scanned_idx), output_equal=same, supervisor_state=str(h2.get("state")),
+        rep.row("scanned_tesseract_only", same and bool(off_sc) and h2.get("state") == "unloaded" and not h2.get("rss_mb"), gating=True,
+                n_pages=len(scanned_idx), n_out_pages=len(off_sc), output_equal=same, supervisor_state=str(h2.get("state")),
                 wall_on_s=round(wall_on, 1), wall_off_s=round(wall_off, 1))
 
         # ---- (a/b3) native pages p14/p20: no loss, edges section on the vector flowchart page

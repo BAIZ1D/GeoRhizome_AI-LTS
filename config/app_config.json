@@ -281,8 +281,8 @@
     "verification": {
       "off_charset_max": 0.02,
       "max_chars_per_100px2": 0.2,
-      "photo_max_chars": 400,
-      "photo_max_chars_calibrated": false
+      "photo_max_chars": 300,
+      "photo_max_chars_calibrated": true
     },
     "kind_classification": {
       "photo_max_text_overlap": 0.1,

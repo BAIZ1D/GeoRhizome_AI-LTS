@@ -33,3 +33,9 @@ def test_photo_pdf_has_text_layer_and_picture(tmp_path):
     pdf = rpc.build_photo_pdf(tmp_path / "p.pdf", [rpc.make_photo(1)])
     doc = rpc.rs.fitz.open(str(pdf))
     assert len(doc[0].get_text()) > 50 and len(doc[0].get_image_info()) == 1
+
+
+def test_split_pages_handles_windows_crlf_stdout():
+    lf = "<!-- Page 1 -->\nあ\nい\n\n<!-- Page 3 -->\nう"
+    assert rpc.split_pages(lf) == {1: "あ\nい", 3: "う"}
+    assert rpc.split_pages(lf.replace("\n", "\r\n")) == {1: "あ\nい", 3: "う"}

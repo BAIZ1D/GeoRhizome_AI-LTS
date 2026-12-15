@@ -316,7 +316,8 @@ def main() -> int:
         on_n, wall_n, _d1 = run_pipeline(nat_pdf, True)
         ratios = {}
         for k, off_text in off_n.items():
-            ratios[k] = covered_ratio(off_text, strip_additive(on_n.get(k, "")))
+            # edges are geometry-derived and also emitted with vision off: compare the text layer only
+            ratios[k] = covered_ratio(strip_additive(off_text), strip_additive(on_n.get(k, "")))
         rep.row("native_no_loss", all(r >= 0.999 for r in ratios.values()) and bool(ratios), n_pages=len(ratios),
                 min_covered=round(min(ratios.values()) if ratios else 0.0, 5), wall_s=round(wall_n, 1))
         p14_pos = native_idx.index(0) + 1 if 0 in native_idx else 1

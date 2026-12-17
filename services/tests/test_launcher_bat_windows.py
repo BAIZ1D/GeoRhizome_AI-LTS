@@ -136,7 +136,7 @@ def test_watchdog_spawned_after_cd_before_services():
     stale = next(i for i, ln in enumerate(lines) if re.search(r'del /q "%GR%\\shutdown\.done"', ln))
     assert cd < stale < spawn < first_service
     assert re.search(r'start "" /b "%PY%" "%HELPER%" spawn-watchdog --gr "%GR%"', lines[spawn])
-    assert spawn == cd + 1 or all("start" not in ln.lower() for ln in lines[cd + 1:spawn])
+    assert spawn == cd + 1 or all(not re.match(r"\s*start\b", ln, re.I) for ln in lines[cd + 1:spawn])
 
 
 def test_teardown_writes_shutdown_done_last():
@@ -154,3 +154,18 @@ def test_vision_supervisor_started_lazily_and_torn_down():
     assert re.search(r'start "" /b "%PY%" "%SRC%\\services\\local_vision_server\.py" > "%LOGS%\\vision\.log"', txt)
     assert "8005" in re.search(r"for %%\w in \(([\d ]+)\) do call :kill_port", txt).group(1).split()
     assert "call :kill_port 8105" in txt  # the supervisor's llama-server child
+
+
+# --- Single instance + startup teardown (phase 21 follow-up) ---
+
+def test_startup_cleanup_before_flags_watchdog_and_services():
+    lines = [ln for _, ln in _code_lines()]
+    cd = next(i for i, ln in enumerate(lines) if ln.strip().lower() == 'cd /d "%gr%"')
+    su = next(i for i, ln in enumerate(lines) if "startup-cleanup" in ln)
+    stop_del = next(i for i, ln in enumerate(lines) if re.search(r'del /q "%GR%\\stop\.flag"', ln))
+    done_del = next(i for i, ln in enumerate(lines) if re.search(r'del /q "%GR%\\shutdown\.done"', ln))
+    spawn = next(i for i, ln in enumerate(lines) if "spawn-watchdog" in ln)
+    first_service = next(i for i, ln in enumerate(lines) if "local_bge_server" in ln)
+    assert cd < su < stop_del < done_del < spawn < first_service
+    assert 'startup-cleanup --gr "%GR%"' in lines[su]
+    assert not re.match(r"\s*start\b", lines[su], re.I)  # synchronous, not `start /b`

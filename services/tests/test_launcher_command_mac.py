@@ -47,7 +47,7 @@ class Env:
 case "$2" in
   llm-path) echo /fake/models/model.gguf; exit 0 ;;
   llm-args) echo "--n_ctx 8192"; exit 0 ;;
-  spawn-watchdog|teardown|write-env) exit 0 ;;
+  startup-cleanup|spawn-watchdog|teardown|write-env) exit 0 ;;
 esac
 exec /bin/sleep 60
 """)
@@ -128,6 +128,9 @@ def test_enter_shutdown(env):
         r.kill()
     calls = env.lines(env.calls)
     assert any(re.search(r"spawn-watchdog --gr " + re.escape(str(env.gr)) + r" --pid \d+$", c) for c in calls), calls
+    # single instance + startup teardown first: before the watchdog, write-env and every service
+    first = next(i for i, c in enumerate(calls) if "startup-cleanup --gr " + str(env.gr) in c)
+    assert first == 0, calls
     docker = env.lines(env.docker)
     assert "compose up -d" in docker and docker.index("compose up -d") < docker.index("compose down")
     _assert_torn_down(env)
@@ -185,3 +188,6 @@ def test_static():
     assert "pkill -f" not in t
     assert "while true; do sleep 1; done" not in t
     assert 'spawn-watchdog --gr "$GR" --pid $$' in t
+    # single instance: startup-cleanup right after cd, before flag removal / watchdog / services
+    assert t.index('cd "$GR"') < t.index("startup-cleanup") < t.index('rm -f "$GR/shutdown.done"') \
+        < t.index("spawn-watchdog") < t.index("local_bge_server")

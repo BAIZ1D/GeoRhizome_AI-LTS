@@ -263,3 +263,13 @@ def test_no_tokens_anywhere_in_installers():
         if os.path.isfile(p) and name.endswith((".py", ".sh", ".ps1", ".bat", ".command")):
             text = open(p, encoding="utf-8-sig").read()
             assert "GHCR_READ_TOKEN" not in text and "docker login" not in text, name
+
+
+def test_launchers_single_instance_and_startup_teardown_order():
+    sh, bat = _t(cip.LAUNCH_SH), _t(cip.LAUNCH_BAT)
+    assert cip.launchers_single_instance_ok(sh, bat)
+    # cleanup after the first service / without the call fails the check
+    assert not cip.launchers_single_instance_ok(sh.replace("startup-cleanup", "x-cleanup"), bat)
+    assert not cip.launchers_single_instance_ok(sh, bat.replace("startup-cleanup", "x-cleanup"))
+    assert cip.helper_single_instance_ok(_t(cip.HELPER))
+    assert not cip.helper_single_instance_ok(_t(cip.HELPER).replace("VISION_CHILD_PORT = 8105", ""))

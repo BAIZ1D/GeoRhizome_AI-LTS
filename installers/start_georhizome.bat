@@ -20,13 +20,17 @@ if defined GR_CI (
     set "GR_SKIP_IMAGE_PULL=1"
 )
 cd /d "%GR%"
+set PYTHONIOENCODING=utf-8
+rem Single instance + startup cleanup: stop a previous launcher (and its watchdog), then kill stale 8000-8005/8105 listeners.
+rem Must run before the stale flags are cleared and before any service starts.
+"%PY%" "%HELPER%" startup-cleanup --gr "%GR%"
+if errorlevel 1 echo [WARN] 前回の起動の終了処理に失敗しました。
 if defined GR_STOP_FLAG del /q "%GR%\stop.flag" >nul 2>&1
 rem X-close watchdog (Windows only): a detached helper tears everything down if this window dies.
 del /q "%GR%\shutdown.done" >nul 2>&1
 start "" /b "%PY%" "%HELPER%" spawn-watchdog --gr "%GR%"
 
 set "PATH=%SRC%\.venv\Lib\site-packages\torch\lib;%PATH%"
-set PYTHONIOENCODING=utf-8
 "%PY%" "%HELPER%" write-env --env "%SRC%\georhizome-ai-source\server\.env"
 if errorlevel 1 echo [WARN] server\.env の生成に失敗しました。
 

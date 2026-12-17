@@ -21,6 +21,11 @@ echo "  GeoRhizome AI Enterprise Edition - 起動ツール"
 echo "============================================================"
 cd "$GR" || exit 1
 
+# Single instance + startup cleanup: stop a previous launcher (and its watchdog), then kill stale
+# 8000-8005 / 8105 listeners. Runs before the stale flags are cleared and before any service starts.
+"$VENV_PYTHON" "$HELPER" startup-cleanup --gr "$GR" \
+    || echo "[WARN] 前回の起動の終了処理に失敗しました。"
+
 # Clean shutdown (Enter / window close / Cmd-Q / SIGHUP / SIGTERM / SIGINT): runs once.
 CLEANUP_DONE=0
 cleanup() {

@@ -10,6 +10,7 @@
   georhizome_setup.py spawn-watchdog --gr DIR [--pid N]
                                                      Windows + macOS: detach a watchdog bound to the launcher
                                                      (Windows: cmd.exe walk; macOS: --pid $$ required)
+  georhizome_setup.py startup-cleanup --gr DIR       launcher start: stop a previous launcher (single instance), then kill stale listeners
   georhizome_setup.py watch-launcher --pid N --created T --gr DIR
                                                      Windows + macOS: tear down when the launcher dies (X-close)
   georhizome_setup.py teardown --gr DIR              compose down in DIR + kill LISTENING owners of 8000-8004
@@ -26,6 +27,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -736,14 +738,199 @@ def spawn_watchdog(
     proc = popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                  close_fds=True, **pc.detached_popen_kwargs())
     _write_text(os.path.join(gr, WATCHDOG_PID), f"{proc.pid}\n")
+    _write_text(os.path.join(gr, LAUNCHER_PID), f"{target} {created if created is not None else -1}\n")
     _wd_log(gr, f"spawned watchdog pid {proc.pid} for launcher pid {target}")
     return 0
+
+
+# ── Single instance + startup cleanup (launchers, phase 21 follow-up) ───────
+# A second launcher must never start while the first still runs: the old launcher's teardown (or its
+# watchdog's) would kill the NEW services. So the new launcher first asks the old one to shut down,
+# waits for it AND its watchdog to exit, and only then clears shutdown.done / stop.flag.
+LAUNCHER_PID = "launcher.pid"
+STOP_FLAG = "stop.flag"
+VISION_CHILD_PORT = 8105  # vision.port + vision.internal_port_offset: the supervisor's llama-server child
+STARTUP_PORTS: Tuple[int, ...] = WATCHDOG_PORTS + (VISION_CHILD_PORT,)
+STOP_PREVIOUS_TIMEOUT_S = 60.0
+WINDOWS_STOP_GRACE_S = 15.0
+FORCED_WATCHDOG_WAIT_S = 20.0
+
+
+def _read_pid_file(path: str) -> Tuple[Optional[int], Optional[int]]:
+    """``(pid, created)`` from a pid file (``<pid>`` or ``<pid> <created>``); never raises."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            parts = f.read().split()
+        pid = int(parts[0]) if parts else 0
+        created = int(parts[1]) if len(parts) > 1 else None
+        return (pid if pid > 0 else None), (created if created is not None and created >= 0 else None)
+    except (OSError, ValueError):
+        return None, None
+
+
+def _cmdline(pid: int) -> Optional[str]:
+    """Command line of ``pid`` (POSIX ``ps``); None when unavailable (always None on Windows)."""
+    if pc.IS_WINDOWS:
+        return None
+    try:
+        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        return (r.stdout or "").strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _rm(gr: str, *names: str) -> None:
+    for n in names:
+        try:
+            os.remove(os.path.join(gr, n))
+        except OSError:
+            pass
+
+
+def _posix_signal(pid: int, sig: int) -> None:
+    os.kill(pid, sig)  # POSIX only (never called on Windows: os.kill there is TerminateProcess)
+
+
+def stop_previous(
+    gr: str,
+    timeout: float = STOP_PREVIOUS_TIMEOUT_S,
+    alive_fn: Callable[[int], bool] = pc.pid_alive,
+    created_fn: Callable[[int], Optional[int]] = pc.process_create_time,
+    cmdline_fn: Callable[[int], Optional[str]] = _cmdline,
+    signal_fn: Callable[[int, int], None] = _posix_signal,
+    kill_tree_fn: Callable[[int], None] = pc.kill_process_tree,
+    teardown_fn: Callable[[str], None] = teardown,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    clock_fn: Callable[[], float] = time.monotonic,
+    say: Callable[[str], None] = print,
+    is_windows: bool = pc.IS_WINDOWS,
+    self_pid: Optional[int] = None,
+) -> str:
+    """Ask a still-running previous launcher to shut down; wait (bounded) for it and its watchdog.
+
+    Returns ``"none"`` (nothing running), ``"stopped"`` (it shut itself down) or ``"forced"`` (killed after
+    the timeout; the watchdog or this function ran the teardown). Stale pid files are removed. Never raises.
+    """
+    me = self_pid if self_pid is not None else os.getpid()
+    lpid, lcreated = _read_pid_file(os.path.join(gr, LAUNCHER_PID))
+    wpid, _ = _read_pid_file(os.path.join(gr, WATCHDOG_PID))
+
+    def launcher_up() -> bool:
+        if not lpid or lpid == me or not alive_fn(lpid):
+            return False
+        if lcreated is not None:
+            c = created_fn(lpid)
+            if c is not None and c != lcreated:
+                return False  # PID reused by an unrelated process
+        if not is_windows:
+            cmd = cmdline_fn(lpid)
+            if not cmd or "start_georhizome" not in cmd:
+                return False  # not a GeoRhizome launcher: never signal it
+        return True
+
+    def watchdog_up() -> bool:
+        if not wpid or wpid == me or not alive_fn(wpid):
+            return False
+        if not is_windows:
+            cmd = cmdline_fn(wpid)
+            if not cmd or "watch-launcher" not in cmd:
+                return False
+        return True
+
+    had_launcher, had_watchdog = launcher_up(), watchdog_up()
+    if not had_launcher and not had_watchdog:
+        _rm(gr, LAUNCHER_PID, WATCHDOG_PID)
+        return "none"
+    say("[INFO] 前回の GeoRhizome AI を終了しています... (最大 60 秒お待ちください)")
+    _wd_log(gr, f"stop-previous: launcher {lpid if had_launcher else '-'} watchdog {wpid if had_watchdog else '-'}")
+    start = clock_fn()
+    forced = False
+    if had_launcher:
+        try:
+            if is_windows:
+                _write_text(os.path.join(gr, STOP_FLAG), "")  # honoured by GR_STOP_FLAG launchers
+            else:
+                signal_fn(lpid, signal.SIGTERM)  # launcher cleanup trap: compose down + teardown
+        except Exception as e:  # noqa: BLE001
+            _wd_log(gr, f"stop-previous: signal failed: {e}")
+        limit = min(timeout, WINDOWS_STOP_GRACE_S) if is_windows else timeout
+        while launcher_up() and clock_fn() - start < limit:
+            sleep_fn(0.5)
+        if launcher_up():
+            forced = True
+            _wd_log(gr, f"stop-previous: launcher {lpid} did not exit, forcing")
+            try:
+                if is_windows:
+                    kill_tree_fn(lpid)
+                else:
+                    signal_fn(lpid, signal.SIGKILL)
+            except Exception as e:  # noqa: BLE001
+                _wd_log(gr, f"stop-previous: force kill failed: {e}")
+            t1 = clock_fn()
+            while launcher_up() and clock_fn() - t1 < 5:
+                sleep_fn(0.5)
+    # The watchdog must be gone before the new launcher removes shutdown.done (else it tears down the new services).
+    wd_deadline = clock_fn() + (FORCED_WATCHDOG_WAIT_S if forced else max(timeout - (clock_fn() - start), 5.0))
+    while watchdog_up() and clock_fn() < wd_deadline:
+        sleep_fn(0.5)
+    if watchdog_up():
+        _wd_log(gr, f"stop-previous: watchdog {wpid} still running, killing")
+        try:
+            if is_windows:
+                kill_tree_fn(wpid)
+            else:
+                signal_fn(wpid, signal.SIGKILL)
+        except Exception as e:  # noqa: BLE001
+            _wd_log(gr, f"stop-previous: watchdog kill failed: {e}")
+        forced = True
+        teardown_fn(gr)
+    elif forced and not had_watchdog:
+        teardown_fn(gr)  # nobody else will clean up after the force-killed launcher
+    _rm(gr, LAUNCHER_PID, WATCHDOG_PID)
+    return "forced" if forced else "stopped"
+
+
+def startup_cleanup(
+    gr: str,
+    stop_fn: Callable[[str], str] = stop_previous,
+    teardown_fn: Callable[..., None] = teardown,
+    listeners_fn: Callable[[int], List[int]] = pc._listener_pids,
+    runner: Callable[..., Any] = subprocess.run,
+    which_fn: Callable[[str], Optional[str]] = pc.which_tool,
+    say: Callable[[str], None] = print,
+    is_windows: bool = pc.IS_WINDOWS,
+) -> str:
+    """Launcher startup: (1) single instance, (2) clear stale flags, (3) kill stale 8000-8005 + 8105 listeners.
+
+    Order matters: shutdown.done / stop.flag are removed only after the previous launcher and watchdog are gone.
+    """
+    res = stop_fn(gr)
+    _rm(gr, SHUTDOWN_DONE, STOP_FLAG)
+    stale = []
+    for port in STARTUP_PORTS:
+        try:
+            if listeners_fn(port):
+                stale.append(port)
+        except Exception:  # noqa: BLE001
+            pass
+    if stale:
+        say("[INFO] 前回のサービスの残りを停止しています...")
+    # compose is left alone here (compose up reconciles it); only listeners are killed.
+    teardown_fn(gr, ports=STARTUP_PORTS, docker_fn=lambda _n: None)
+    if not is_windows:
+        pkill = which_fn("pkill")
+        if pkill:
+            try:
+                runner([pkill, "-f", "llama-server.*--mmproj"], capture_output=True, timeout=10)
+            except Exception as e:  # noqa: BLE001
+                _wd_log(gr, f"startup-cleanup: pkill failed: {e}")
+    return res
 
 
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["download", "llm-path", "llm-args", "write-env", "migrate",
-                                        "spawn-watchdog", "watch-launcher", "teardown"])
+                                        "spawn-watchdog", "watch-launcher", "teardown", "startup-cleanup"])
     ap.add_argument("--gr", default=os.path.join(os.path.expanduser("~"), ".georhizome"))
     ap.add_argument("--pid", type=int, default=0)
     ap.add_argument("--created", type=int, default=-1)
@@ -751,6 +938,13 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--models-dir", default=os.path.join(SOURCE, "models"))
     ap.add_argument("--env", default=os.path.join(SOURCE, "georhizome-ai-source", "server", ".env"))
     a = ap.parse_args(argv)
+    if a.command == "startup-cleanup":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            pass
+        startup_cleanup(a.gr)
+        return 0
     if a.command == "spawn-watchdog":
         return spawn_watchdog(a.gr, pid=a.pid or None)
     if a.command == "teardown":

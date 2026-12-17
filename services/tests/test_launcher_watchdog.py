@@ -189,3 +189,139 @@ def test_main_parses_watchdog_commands(monkeypatch, tmp_path):
     assert got["pid"] == 12 and got["created"] == 34 and got["gr"] == str(tmp_path)
     assert gs.main(["spawn-watchdog", "--gr", str(tmp_path)]) == 0
     assert got["spawn"] == str(tmp_path)
+
+
+# ── single instance (stop_previous) + startup_cleanup ───────────────────────
+class World:
+    """Fake process table + clock for stop_previous. Processes die when `die_on` conditions are met."""
+
+    def __init__(self, tmp_path, launcher_obeys=True, watchdog_exits_after_done=True, is_windows=False):
+        self.gr = str(tmp_path)
+        self.now = 0.0
+        self.alive = {100, 200}
+        self.signals: List[Any] = []
+        self.killed: List[int] = []
+        self.torn: List[str] = []
+        self.launcher_obeys = launcher_obeys
+        self.wd_exits = watchdog_exits_after_done
+        self.is_windows = is_windows
+        self.cmd = {100: "/bin/bash /x/start_georhizome.command", 200: "python georhizome_setup.py watch-launcher --pid 100"}
+
+    def alive_fn(self, p):
+        return p in self.alive
+
+    def sleep(self, s):
+        self.now += s
+        # the old launcher finishes its cleanup 3 s after SIGTERM / stop.flag, writes shutdown.done, exits
+        if self.launcher_obeys and (self.signals or os.path.exists(os.path.join(self.gr, "stop.flag"))) and self.now >= 3:
+            if 100 in self.alive:
+                self.alive.discard(100)
+                open(os.path.join(self.gr, "shutdown.done"), "w").close()
+        if 100 not in self.alive and self.wd_exits and self.now >= 5:
+            self.alive.discard(200)
+
+    def call(self, **kw):
+        return gs.stop_previous(
+            self.gr, alive_fn=self.alive_fn, created_fn=lambda p: None, cmdline_fn=lambda p: self.cmd.get(p),
+            signal_fn=lambda p, s: (self.signals.append((p, s)), self.kill_if(s, p))[0],
+            kill_tree_fn=lambda p: (self.killed.append(p), self.alive.discard(p))[0],
+            teardown_fn=lambda gr: self.torn.append(gr), sleep_fn=self.sleep, clock_fn=lambda: self.now,
+            say=lambda m: self.msgs.append(m), is_windows=self.is_windows, self_pid=999, **kw)
+
+    msgs: List[str] = []
+
+    def kill_if(self, sig, pid):
+        import signal as _s
+        if sig == _s.SIGKILL:
+            self.alive.discard(pid)
+
+
+def _pidfiles(tmp_path):
+    (tmp_path / "launcher.pid").write_text("100 5\n")
+    (tmp_path / "watchdog.pid").write_text("200\n")
+
+
+def test_stop_previous_none_running_cleans_stale_pid_files(tmp_path):
+    _pidfiles(tmp_path)
+    w = World(tmp_path)
+    w.alive.clear()
+    w.msgs = []
+    assert w.call() == "none"
+    assert not (tmp_path / "launcher.pid").exists() and not (tmp_path / "watchdog.pid").exists()
+    assert w.msgs == [] and w.signals == []
+
+
+def test_stop_previous_terms_launcher_and_waits_for_watchdog(tmp_path):
+    import signal as _s
+    _pidfiles(tmp_path)
+    w = World(tmp_path)
+    w.msgs = []
+    assert w.call() == "stopped"
+    assert w.signals == [(100, _s.SIGTERM)]
+    assert 200 not in w.alive and 100 not in w.alive  # waited for BOTH to exit
+    assert w.torn == []  # the old launcher cleaned up itself
+    assert any("前回の GeoRhizome AI を終了しています" in m for m in w.msgs)
+    assert not (tmp_path / "launcher.pid").exists()
+
+
+def test_stop_previous_forces_hung_launcher_and_tears_down_if_no_watchdog(tmp_path):
+    import signal as _s
+    _pidfiles(tmp_path)
+    (tmp_path / "watchdog.pid").unlink()
+    w = World(tmp_path, launcher_obeys=False)
+    w.msgs = []
+    assert w.call(timeout=10) == "forced"
+    assert (100, _s.SIGKILL) in w.signals and w.torn == [str(tmp_path)]
+
+
+def test_stop_previous_refuses_non_launcher_pid(tmp_path):
+    _pidfiles(tmp_path)
+    w = World(tmp_path)
+    w.cmd[100] = "/usr/bin/vim notes.txt"  # PID reused by something else
+    w.cmd[200] = "/usr/bin/vim"
+    w.msgs = []
+    assert w.call() == "none" and w.signals == []
+
+
+def test_stop_previous_windows_uses_stop_flag_then_kill_tree(tmp_path):
+    _pidfiles(tmp_path)
+    w = World(tmp_path, launcher_obeys=False, is_windows=True)
+    w.msgs = []
+    assert w.call(timeout=60) == "forced"
+    assert w.signals == [] and w.killed[0] == 100  # no os.kill on Windows
+
+
+def test_startup_cleanup_order_and_8105(tmp_path):
+    (tmp_path / "shutdown.done").write_text("")
+    (tmp_path / "stop.flag").write_text("")
+    events: List[str] = []
+
+    def stop(gr):
+        events.append("stop-previous")
+        assert (tmp_path / "shutdown.done").exists()  # flags still present while previous instance is stopped
+        return "stopped"
+
+    def td(gr, ports=None, docker_fn=None, **kw):
+        events.append("teardown")
+        assert not (tmp_path / "shutdown.done").exists() and not (tmp_path / "stop.flag").exists()
+        assert tuple(ports) == tuple(gs.WATCHDOG_PORTS) + (8105,)
+        assert docker_fn("docker") is None  # no compose down at startup
+
+    runner = Runner()
+    gs.startup_cleanup(str(tmp_path), stop_fn=stop, teardown_fn=td, listeners_fn=lambda p: [1] if p == 8105 else [],
+                       runner=runner, which_fn=lambda n: "/usr/bin/pkill", say=lambda m: events.append(m), is_windows=False)
+    assert events.index("stop-previous") < events.index("teardown")
+    assert any("前回のサービス" in e for e in events)
+    assert runner.calls[0]["argv"] == ["/usr/bin/pkill", "-f", "llama-server.*--mmproj"]
+
+
+def test_spawn_watchdog_records_launcher_pid(tmp_path):
+    gs.spawn_watchdog(str(tmp_path), ppid_fn=lambda: 777, popen=Popen(), created_fn=lambda p: 555,
+                      parent_fn=lambda p: (1, "cmd.exe"), is_windows=True)
+    assert (tmp_path / "launcher.pid").read_text().split() == ["777", "555"]
+
+
+def test_main_startup_cleanup_command(monkeypatch, tmp_path):
+    got: Dict[str, Any] = {}
+    monkeypatch.setattr(gs, "startup_cleanup", lambda gr, **kw: got.update(gr=gr) or "none")
+    assert gs.main(["startup-cleanup", "--gr", str(tmp_path)]) == 0 and got["gr"] == str(tmp_path)

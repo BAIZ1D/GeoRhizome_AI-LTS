@@ -214,6 +214,8 @@ def checks() -> List[Tuple[str, Callable[[], bool]]]:
         ("vision/VC++ steps optional, CI-skipped, shared by installer and updater", lambda: vision_installers_ok(sh, ps, _read(HELPER))),
         ("install.sh CURL_DL time-boxed retry helper", lambda: curl_dl_ok(sh)),
         ("launchers start vision supervisor and kill 8005", lambda: launchers_vision_ok(_read(LAUNCH_SH), _read(LAUNCH_BAT))),
+        ("launchers: single instance + startup teardown before flags/watchdog/services", lambda: launchers_single_instance_ok(_read(LAUNCH_SH), _read(LAUNCH_BAT))),
+        ("helper: stop previous launcher+watchdog, then flags, then stale listeners (8105 too)", lambda: helper_single_instance_ok(_read(HELPER))),
         ("helper: VISION_BASE_PATH, WATCHDOG_PORTS has 8005, no tokens", lambda: helper_vision_ok(_read(HELPER))),
         ("OTA updaters migrate .env", lambda: all("georhizome_setup.py" in t and " migrate" in t for t in both.values())),
         ("compose template single source", compose_single_source),
@@ -254,6 +256,36 @@ def launchers_vision_ok(sh_launcher: str, bat_launcher: str) -> bool:
     return (
         "local_vision_server" in sh_launcher and "local_vision_server" in bat_launcher
         and "8005" in ports and "8005" in sh_launcher
+    )
+
+
+def launchers_single_instance_ok(sh_launcher: str, bat_launcher: str) -> bool:
+    """Both launchers run `startup-cleanup` (single instance, then stale-listener kill) right after cd GR:
+    before the stale-flag removal, the watchdog spawn, write-env and the first service."""
+    def ordered(txt: str, cd_pat: str) -> bool:
+        cd = re.search(cd_pat, txt)
+        su = txt.find("startup-cleanup")
+        if not cd or su < cd.end():
+            return False
+        later = [txt.find(x) for x in ("shutdown.done", "spawn-watchdog", "write-env", "local_bge_server")]
+        return all(i < 0 or i > su for i in later)
+
+    return (
+        ordered(sh_launcher, r'cd "\$GR"')
+        and ordered(bat_launcher, r'(?i)cd /d "%GR%"')
+    )
+
+
+def helper_single_instance_ok(helper: str) -> bool:
+    """Helper owns the ordering: stop previous launcher+watchdog, then flags, then 8000-8005 + 8105 listeners."""
+    i = helper.find("def startup_cleanup")
+    body = helper[i:helper.find("\ndef main", i)] if i >= 0 else ""
+    order = [body.find(x) for x in ("stop_fn(gr)", "_rm(gr, SHUTDOWN_DONE, STOP_FLAG)", "teardown_fn(")]
+    return (
+        "def stop_previous" in helper and "VISION_CHILD_PORT = 8105" in helper
+        and "STARTUP_PORTS" in body and "llama-server.*--mmproj" in body
+        and all(x >= 0 for x in order) and order == sorted(order)
+        and "前回の GeoRhizome AI を終了しています" in helper
     )
 
 

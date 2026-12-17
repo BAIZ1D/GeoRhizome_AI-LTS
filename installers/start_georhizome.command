@@ -14,6 +14,12 @@ echo "  GeoRhizome AI Enterprise Edition - 起動ツール"
 echo "============================================================"
 cd "$GR" || exit 1
 
+# Single instance + startup cleanup: stop a previous launcher (and its watchdog), then kill stale
+# 8000-8005 / 8105 listeners. Runs before any service starts.
+"$VENV_PYTHON" "$HELPER" startup-cleanup --gr "$GR" \
+    || echo "[WARN] 前回の起動の終了処理に失敗しました。"
+echo "$$" > "$GR/launcher.pid"
+
 "$VENV_PYTHON" "$HELPER" write-env --env "$SRC/georhizome-ai-source/server/.env" \
     || echo "[WARN] server/.env の生成に失敗しました。"
 
@@ -98,6 +104,7 @@ echo "============================================================"
 
 cleanup() {
     echo "[INFO] GeoRhizome AI をシャットダウンしています..."
+    rm -f "$GR/launcher.pid"
     docker compose down
     pkill -f local_bge_server.py
     pkill -f local_reranker_server.py

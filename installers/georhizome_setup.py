@@ -250,8 +250,12 @@ def _common_top(names: List[str]) -> str:
     """The single wrapper directory every member lives in, else ''."""
     norm = [_norm_name(n) for n in names if _norm_name(n).strip("/")]
     tops = {n.split("/", 1)[0] for n in norm}
-    if len(tops) == 1 and all("/" in n for n in norm):
-        return next(iter(tops))
+    if len(tops) != 1:
+        return ""
+    top = next(iter(tops))
+    # Real tarballs list the wrapper itself ("llama-b12977/") as a directory member.
+    if all("/" in n.rstrip("/") or n.rstrip("/") == top for n in norm) and any("/" in n.rstrip("/") for n in norm):
+        return top
     return ""
 
 

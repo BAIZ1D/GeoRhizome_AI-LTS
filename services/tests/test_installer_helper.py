@@ -313,6 +313,10 @@ def _zip_bytes(members, wrapper=""):
 def _tar_bytes(members, wrapper="", links=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        if wrapper:  # real llama.cpp tarballs list the wrapper dir itself first
+            ti = tarfile.TarInfo(wrapper)
+            ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+            t.addfile(ti)
         for name, data in members.items():
             ti = tarfile.TarInfo(wrapper + name)
             ti.size, ti.mode = len(data), 0o644

@@ -197,8 +197,9 @@ def process_parent(pid: Optional[int]) -> Optional[Tuple[int, str]]:
 def kill_process_tree(pid: Optional[int]) -> None:
     """Terminate ``pid`` and all of its descendants.
 
-    POSIX: signal the whole process group (``killpg``), falling back to a plain
-    ``kill`` if the pid isn't a group leader.
+    POSIX: signal the whole process group (``killpg``) only when ``pid`` leads its
+    own group (detached spawns); otherwise a plain ``kill`` so a shared launcher
+    group is never hit.
     Windows: ``taskkill /T /F`` walks and kills the child tree (there is no
     process-group signalling).
     """
@@ -218,12 +219,22 @@ def kill_process_tree(pid: Optional[int]) -> None:
     import signal
 
     try:
-        os.killpg(os.getpgid(pid), signal.SIGTERM)
+        pgid = os.getpgid(pid)
     except Exception:
+        pgid = None
+    # Only signal the group when ``pid`` leads its own (detached) group. A child started
+    # with ``nohup ... &`` from a launcher shares the launcher's group: killpg would take
+    # the launcher (and its teardown trap) down with it.
+    if pgid is not None and pgid == pid and pgid != os.getpgrp():
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.killpg(pgid, signal.SIGTERM)
+            return
         except Exception:
             pass
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except Exception:
+        pass
 
 
 def _listener_pids(port: int) -> List[int]:

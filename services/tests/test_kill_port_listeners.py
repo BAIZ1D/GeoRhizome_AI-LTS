@@ -61,3 +61,36 @@ def test_windows_netstat_parse(monkeypatch):
 def test_invalid_port(bad):
     with pytest.raises(ValueError):
         pc.kill_port_listeners(bad)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_kill_tree_spares_shared_launcher_group():
+    # 12-17 mac bug: a launcher runs `nohup chat &` (same process group); the vision
+    # supervisor killed the chat pid with killpg and took the launcher down with it.
+    import time
+
+    launcher = subprocess.Popen(
+        ["/bin/bash", "-c", "sleep 60 & echo $!; wait"],
+        stdout=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        child = int(launcher.stdout.readline())
+        assert os.getpgid(child) == launcher.pid != child
+        pc.kill_process_tree(child)
+        time.sleep(0.3)
+        assert launcher.poll() is None or launcher.returncode == 0  # not killed by SIGTERM
+        assert launcher.returncode != -15
+    finally:
+        launcher.kill()
+        launcher.wait()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_kill_tree_still_kills_detached_group():
+    leader = subprocess.Popen(["/bin/bash", "-c", "sleep 60 & wait"], start_new_session=True)
+    try:
+        pc.kill_process_tree(leader.pid)
+        assert leader.wait(timeout=5) == -15
+    finally:
+        if leader.poll() is None:
+            leader.kill()

@@ -137,6 +137,33 @@ export default function handleChat(
       });
     }
     setChatHistory([..._chatHistory]);
+  } else if (type === "attachmentNotice") {
+    // Non-terminal notice: attach the code to the in-progress assistant message.
+    const code = chatResult.code;
+    if (typeof code === "string") {
+      const chatIdx = _chatHistory.findIndex((chat) => chat.uuid === uuid);
+      if (chatIdx !== -1) {
+        const existing = _chatHistory[chatIdx];
+        const notices = existing.notices || [];
+        _chatHistory[chatIdx] = {
+          ...existing,
+          notices: notices.includes(code) ? notices : [...notices, code],
+        };
+      } else {
+        _chatHistory.push({
+          uuid,
+          content: "",
+          role: "assistant",
+          sources: [],
+          closed: false,
+          animate: true,
+          pending: true,
+          notices: [code],
+          metrics: {},
+        });
+      }
+      setChatHistory([..._chatHistory]);
+    }
   } else if (type === "agentInitWebsocketConnection") {
     setWebsocket(chatResult.websocketUUID);
   } else if (type === "stopGeneration") {

@@ -197,6 +197,12 @@ const TRANSLATIONS = {
     attachment: {
       vlmWorking:
         "Reading pictures and figures in the attachment... ({{current}}/{{total}} pages)",
+      headOnly:
+        "Could not reach the search service, so the answer uses only the beginning of the attachment. Later content may not be reflected.",
+      embedUnavailable:
+        "Could not reach the embedding service, so relevant parts of the attachment were chosen by keyword search.",
+      tieredInfo:
+        "The attachment is large, so only the parts relevant to your question will be searched and used.",
     },
     llm: {
       title: "Workspace LLM Provider",

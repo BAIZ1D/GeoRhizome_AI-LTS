@@ -217,7 +217,7 @@ export function DnDFileUploaderProvider({
     window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSING_EVENT));
     const promises = [];
 
-    const { currentContextTokenCount, contextWindow } =
+    const { currentContextTokenCount, contextWindow, attachmentsTiered } =
       await Workspace.getParsedFiles(workspace.slug, threadSlug);
     const workspaceContextWindow = contextWindow
       ? Math.floor(contextWindow * Workspace.maxContextWindowLimit)
@@ -303,7 +303,10 @@ export function DnDFileUploaderProvider({
               tokenCount: file.tokenCountEstimate,
             });
 
-            if (totalTokenCount > workspaceContextWindow) {
+            if (totalTokenCount > workspaceContextWindow && attachmentsTiered) {
+              // Tiered selection handles large attachments server-side; inform only.
+              showToast(t("chat.attachment.tieredInfo"), "info");
+            } else if (totalTokenCount > workspaceContextWindow) {
               setTokenCount(totalTokenCount);
               setPendingFiles(batchPendingFiles);
               setShowWarningModal(true);

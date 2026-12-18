@@ -323,6 +323,7 @@ function buildMessages({
           uuid={props.uuid}
           reply={props.content}
           pending={props.pending}
+          notices={props.notices}
           sources={props.sources}
           error={props.error}
           closed={props.closed}
@@ -352,6 +353,7 @@ function buildMessages({
           forkThread={forkThread}
           metrics={props.metrics}
           outputs={props.outputs}
+          notices={props.notices}
         />
       );
     }

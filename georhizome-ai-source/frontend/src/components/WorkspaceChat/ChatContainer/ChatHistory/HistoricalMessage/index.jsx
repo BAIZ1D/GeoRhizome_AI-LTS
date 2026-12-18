@@ -19,6 +19,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { chatQueryRefusalResponse } from "@/utils/chat";
 import HistoricalOutputs from "./HistoricalOutputs";
+import AttachmentNotices from "../AttachmentNotices";
 import { openImageLightbox } from "@/components/ImageLightbox";
 
 const HistoricalMessage = ({
@@ -37,6 +38,7 @@ const HistoricalMessage = ({
   forkThread,
   metrics = {},
   outputs = [],
+  notices = [],
 }) => {
   // Freeze uuid on first render. User messages arrive without a uuid and this value
   // is used as the wrapper div's `key` — a default param fallback would regenerate
@@ -146,6 +148,7 @@ const HistoricalMessage = ({
             />
           ) : (
             <div className="break-words">
+              {role === "assistant" && <AttachmentNotices notices={notices} />}
               <RenderChatContent
                 role={role}
                 message={message}
@@ -233,6 +236,7 @@ export default memo(
       prevProps.message === nextProps.message &&
       prevProps.isLastMessage === nextProps.isLastMessage &&
       prevProps.chatId === nextProps.chatId &&
+      prevProps.notices === nextProps.notices &&
       isShallowEqual(prevProps.metrics, nextProps.metrics) &&
       areSourcesEqual(prevProps.sources, nextProps.sources)
     );

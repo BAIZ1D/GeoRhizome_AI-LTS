@@ -3,6 +3,7 @@ const { EventLogs } = require("./eventLogs");
 const { Document } = require("./documents");
 const { documentsPath, directUploadsPath } = require("../utils/files");
 const { safeJsonParse } = require("../utils/http");
+const vectorStore = require("../utils/attachmentContext/vectorStore");
 const fs = require("fs");
 const path = require("path");
 
@@ -82,6 +83,16 @@ const WorkspaceParsedFiles = {
 
   delete: async function (clause = {}) {
     try {
+      // Remove Tier 3 sidecars first (D2); rows are the only key to them.
+      try {
+        const rows = await prisma.workspace_parsed_files.findMany({
+          where: clause,
+          select: { filename: true },
+        });
+        for (const row of rows || []) vectorStore.remove(row.filename);
+      } catch (e) {
+        console.warn(`[WorkspaceParsedFiles] sidecar cleanup: ${e.message}`);
+      }
       const result = await prisma.workspace_parsed_files.deleteMany({
         where: clause,
       });

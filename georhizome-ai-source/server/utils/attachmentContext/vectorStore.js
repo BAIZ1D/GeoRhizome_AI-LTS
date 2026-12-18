@@ -3,6 +3,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { default: slugify } = require("slugify");
 const { loadAttachmentConfig } = require("./config");
+const { chunkFile, pageCount } = require("./chunker");
 
 /**
  * Tier 3 temp embeddings (D1/D2): one JSON sidecar per parsed file under
@@ -201,6 +202,40 @@ async function vectorSearch(
   return merged.sort((a, b) => b.score - a.score).slice(0, poolSize);
 }
 
+/** True when a document is large enough for Tier 3 temp embeddings. */
+function shouldEmbed({ pages = 0, tokens = 0 }, cfg = loadAttachmentConfig()) {
+  return (
+    pages >= Number(cfg.temp_embed_min_pages) ||
+    tokens >= Number(cfg.temp_embed_min_tokens)
+  );
+}
+
+/**
+ * Parse-time build (fire-and-forget safe: never throws). Skips small docs.
+ */
+async function buildForDocument(
+  filename,
+  text,
+  tokens = 0,
+  cfg = loadAttachmentConfig()
+) {
+  try {
+    if (cfg.enabled === false) return null;
+    if (!shouldEmbed({ pages: pageCount(text), tokens }, cfg)) return null;
+    const chunks = await chunkFile({
+      file: filename,
+      text,
+      chunkChars: Number(cfg.chunk_chars),
+      overlap: Number(cfg.chunk_overlap_chars),
+      maxChunks: Number(cfg.max_chunks_per_doc),
+    });
+    return await build(filename, chunks, cfg);
+  } catch (e) {
+    console.warn(`[AttachmentContext] parse-time build failed: ${e.message}`);
+    return null;
+  }
+}
+
 /** Idempotent delete. */
 function remove(filename, cfg = loadAttachmentConfig()) {
   try {
@@ -240,6 +275,8 @@ module.exports = {
   ensure,
   search,
   vectorSearch,
+  shouldEmbed,
+  buildForDocument,
   remove,
   prune,
 };

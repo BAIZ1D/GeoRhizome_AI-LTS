@@ -4,6 +4,7 @@ const { default: slugify } = require("slugify");
 const { log, conclude } = require("./helpers/index.js");
 const { WorkspaceParsedFiles } = require("../models/workspaceParsedFiles.js");
 const { directUploadsPath } = require("../utils/files");
+const vectorStore = require("../utils/attachmentContext/vectorStore");
 
 async function batchDeleteFiles(filesToDelete, batchSize = 500) {
   let deletedCount = 0;
@@ -46,9 +47,14 @@ async function batchDeleteFiles(filesToDelete, batchSize = 500) {
 (async () => {
   try {
     const filesToDelete = [];
-    const knownFiles = await WorkspaceParsedFiles.where({}, null, null, {
+    const parsedRows = await WorkspaceParsedFiles.where({}, null, null, {
       filename: true,
-    })
+    });
+    // Rows removed by cascade (thread/workspace/user) run no JS hook, so prune
+    // orphan Tier 3 sidecars here. The job also runs 1m after boot.
+    const prunedSidecars = vectorStore.prune(parsedRows.map((f) => f.filename));
+    if (prunedSidecars > 0) log(`Pruned ${prunedSidecars} orphan sidecars`);
+    const knownFiles = Promise.resolve(parsedRows)
       // Slugify the filename to match the direct uploads naming convention otherwise
       // files with spaces will not result in a match and will be pruned when attached to a thread.
       // This could then result in files showing "Attached" but the model not seeing them during chat.

@@ -12,6 +12,7 @@ const { effectiveImageUnderstanding } = require("../utils/vision/status");
 const { CollectorApi } = require("../utils/collectorApi");
 const { WorkspaceThread } = require("../models/workspaceThread");
 const { WorkspaceParsedFiles } = require("../models/workspaceParsedFiles");
+const vectorStore = require("../utils/attachmentContext/vectorStore");
 
 function workspaceParsedFilesEndpoints(app) {
   if (!app) return;
@@ -185,6 +186,15 @@ function workspaceParsedFilesEndpoints(app) {
             });
 
             if (dbError) throw new Error(dbError);
+            // Tier 3 temp embeddings for very large attachments (D1/D2).
+            // Fire-and-forget: never delays or fails the upload.
+            vectorStore
+              .buildForDocument(
+                filename,
+                doc.pageContent || "",
+                doc.token_count_estimate || 0
+              )
+              .catch(() => {});
             return file;
           })
         );

@@ -70,10 +70,14 @@ jobs:
       HF_HUB_DISABLE_TELEMETRY: "1"
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"
-      QA_PLAIN: ${{ runner.temp }}\qa-plain
-      QA_WORK: ${{ runner.temp }}\qa-work
-      QA_OUT: ${{ github.workspace }}\qa-out
     steps:
+      # runner context is not allowed in job-level env; derive the QA paths at step time.
+      - name: Set QA paths
+        shell: powershell
+        run: |
+          "QA_PLAIN=$env:RUNNER_TEMP\qa-plain" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "QA_WORK=$env:RUNNER_TEMP\qa-work" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "QA_OUT=$env:GITHUB_WORKSPACE\qa-out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Enable git long paths
         shell: powershell
         run: git config --global core.longpaths true

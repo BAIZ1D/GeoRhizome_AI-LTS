@@ -763,7 +763,12 @@ ${this.getHistory({ to: route.to })
 
     // Fetch fresh parsed file context and inject into the last user message
     if (this.fetchParsedFileContext) {
-      const parsedContext = await this.fetchParsedFileContext();
+      const lastUser = [...chatHistory]
+        .reverse()
+        .find((m) => m.role === "user");
+      const parsedContext = await this.fetchParsedFileContext(
+        typeof lastUser?.content === "string" ? lastUser.content : ""
+      );
       if (parsedContext) {
         // Find the last user message and append context to it
         for (let i = chatHistory.length - 1; i >= 0; i--) {

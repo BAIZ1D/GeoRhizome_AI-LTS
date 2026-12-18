@@ -15,6 +15,10 @@ const { AgentFlows } = require("../agentFlows");
 const MCPCompatibilityLayer = require("../MCP");
 const { getAndClearInvocationAttachments } = require("../chats/agents");
 const { DocumentManager } = require("../DocumentManager");
+const { getLLMProvider } = require("../helpers");
+const {
+  buildAgentDocumentContext,
+} = require("../attachmentContext/agentContext");
 
 class AgentHandler {
   #invocationUUID;
@@ -688,7 +692,7 @@ class AgentHandler {
    * Called on every chat turn to ensure context is always up-to-date.
    * @returns {Promise<string>} Formatted context string to append to user message
    */
-  async #fetchParsedFileContext() {
+  async #fetchParsedFileContext(query = "") {
     const user = this.invocation.user_id
       ? { id: this.invocation.user_id }
       : null;
@@ -708,18 +712,8 @@ class AgentHandler {
       documentManager.pinnedDocs(),
     ])
       .then(([parsedFiles, pinnedDocs]) => {
-        const allDocuments = [
-          ...(parsedFiles || []).map((doc) => ({
-            name: doc.title || "Uploaded Document",
-            content: doc.pageContent,
-          })),
-          ...(pinnedDocs || []).map((doc) => ({
-            name: doc.title || doc.metadata?.title || "Pinned Document",
-            content: doc.pageContent,
-          })),
-        ];
-
-        if (allDocuments.length === 0) return "";
+        if ((parsedFiles?.length || 0) + (pinnedDocs?.length || 0) === 0)
+          return "";
         if (parsedFiles?.length > 0)
           this.log(
             `Injecting ${parsedFiles.length} parsed file(s) into user message`
@@ -729,16 +723,15 @@ class AgentHandler {
             `Injecting ${pinnedDocs.length} pinned document(s) into user message`
           );
 
-        return (
-          "\n\n<attached_documents>\n" +
-          allDocuments
-            .map((doc, i) => {
-              const filename = doc.name || `Document ${i + 1}`;
-              return `<document name="${filename}">\n${doc.content}\n</document>`;
-            })
-            .join("\n") +
-          "\n</attached_documents>"
-        );
+        return buildAgentDocumentContext({
+          parsedFiles,
+          pinnedDocs,
+          query,
+          window: getLLMProvider({
+            provider: this.invocation.workspace?.chatProvider,
+            model: this.invocation.workspace?.chatModel,
+          }).promptWindowLimit(),
+        });
       })
       .catch((e) => {
         this.log("Error fetching parsed file context", e.message);
@@ -763,7 +756,8 @@ class AgentHandler {
 
     // Register callback to fetch fresh parsed file context on each chat turn
     // This injects parsed files into user messages instead of system prompt
-    this.aibitat.fetchParsedFileContext = () => this.#fetchParsedFileContext();
+    this.aibitat.fetchParsedFileContext = (query) =>
+      this.#fetchParsedFileContext(query);
 
     // Attach standard websocket plugin for frontend communication.
     this.log(`Attached ${AgentPlugins.websocket.name} plugin to Agent cluster`);

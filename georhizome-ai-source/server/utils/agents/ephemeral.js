@@ -9,6 +9,10 @@ const { Workspace } = require("../../models/workspace");
 const { WorkspaceChats } = require("../../models/workspaceChats");
 const { WorkspaceParsedFiles } = require("../../models/workspaceParsedFiles");
 const { DocumentManager } = require("../DocumentManager");
+const { getLLMProvider } = require("../helpers");
+const {
+  buildAgentDocumentContext,
+} = require("../attachmentContext/agentContext");
 const { safeJsonParse } = require("../http");
 const {
   USER_AGENT,
@@ -368,7 +372,7 @@ class EphemeralAgentHandler extends AgentHandler {
    * Called on every chat turn to ensure context is always up-to-date.
    * @returns {Promise<string>} Formatted context string to append to user message
    */
-  async #fetchParsedFileContext() {
+  async #fetchParsedFileContext(query = "") {
     if (!this.#workspace) return "";
 
     const user = this.#userId ? { id: this.#userId } : null;
@@ -382,18 +386,8 @@ class EphemeralAgentHandler extends AgentHandler {
       documentManager.pinnedDocs(),
     ])
       .then(([parsedFiles, pinnedDocs]) => {
-        const allDocuments = [
-          ...(parsedFiles || []).map((doc) => ({
-            name: doc.title || "Uploaded Document",
-            content: doc.pageContent,
-          })),
-          ...(pinnedDocs || []).map((doc) => ({
-            name: doc.title || doc.metadata?.title || "Pinned Document",
-            content: doc.pageContent,
-          })),
-        ];
-
-        if (allDocuments.length === 0) return "";
+        if ((parsedFiles?.length || 0) + (pinnedDocs?.length || 0) === 0)
+          return "";
 
         if (parsedFiles?.length > 0)
           this.log(
@@ -404,16 +398,15 @@ class EphemeralAgentHandler extends AgentHandler {
             `Injecting ${pinnedDocs.length} pinned document(s) into user message`
           );
 
-        return (
-          "\n\n<attached_documents>\n" +
-          allDocuments
-            .map((doc, i) => {
-              const filename = doc.name || `Document ${i + 1}`;
-              return `<document name="${filename}">\n${doc.content}\n</document>`;
-            })
-            .join("\n") +
-          "\n</attached_documents>"
-        );
+        return buildAgentDocumentContext({
+          parsedFiles,
+          pinnedDocs,
+          query,
+          window: getLLMProvider({
+            provider: this.#workspace?.chatProvider,
+            model: this.#workspace?.chatModel,
+          }).promptWindowLimit(),
+        });
       })
       .catch((e) => {
         this.log("Error fetching parsed file context", e.message);
@@ -459,7 +452,8 @@ class EphemeralAgentHandler extends AgentHandler {
 
     // Register callback to fetch fresh parsed file context on each chat turn
     // This injects parsed files into user messages instead of system prompt
-    this.aibitat.fetchParsedFileContext = () => this.#fetchParsedFileContext();
+    this.aibitat.fetchParsedFileContext = (query) =>
+      this.#fetchParsedFileContext(query);
 
     // Attach HTTP response object if defined for chunk streaming.
     // When telegramChatId is provided, tool approval via Telegram is enabled.

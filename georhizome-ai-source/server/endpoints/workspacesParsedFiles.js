@@ -12,6 +12,7 @@ const { effectiveImageUnderstanding } = require("../utils/vision/status");
 const { CollectorApi } = require("../utils/collectorApi");
 const { WorkspaceThread } = require("../models/workspaceThread");
 const { WorkspaceParsedFiles } = require("../models/workspaceParsedFiles");
+const { loadAttachmentConfig } = require("../utils/attachmentContext/config");
 const vectorStore = require("../utils/attachmentContext/vectorStore");
 
 function workspaceParsedFilesEndpoints(app) {
@@ -35,9 +36,12 @@ function workspaceParsedFilesEndpoints(app) {
             multiUserMode(response) ? user : null
           );
 
-        return response
-          .status(200)
-          .json({ files, contextWindow, currentContextTokenCount });
+        return response.status(200).json({
+          files,
+          contextWindow,
+          currentContextTokenCount,
+          attachmentsTiered: loadAttachmentConfig().enabled !== false,
+        });
       } catch (e) {
         console.error(e.message, e);
         return response.sendStatus(500).end();

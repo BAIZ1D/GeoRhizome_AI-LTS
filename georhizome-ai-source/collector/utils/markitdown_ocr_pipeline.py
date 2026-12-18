@@ -460,18 +460,19 @@ def vlm_figures(page: Any, vcfg: Dict[str, Any], client: Any, cands: List[Dict[s
 
 
 def flowchart_edges_section(page: Any, vcfg: Dict[str, Any]) -> str:
-    """Geometry-recovered flowchart edges ("heading -> heading" per line); model-free, so it
+    """Geometry-recovered flowchart edges ("heading -> heading" or "heading --[label]--> heading" per line); model-free, so it
     never depends on the VLM flag or service (flowchart_edge_source == "geometry")."""
     if flowchart_edges is None or vcfg.get("flowchart_edge_source") != "geometry":
         return ""
     try:
         nodes = flowchart_edges.find_nodes(page, heading=True)
-        edges = flowchart_edges.extract_edges(page, nodes=nodes)
+        edges = flowchart_edges.extract_labeled_edges(page, nodes=nodes)
     except Exception:
         return ""
     if not edges:
         return ""
-    return EDGES_OPEN + "\n" + "\n".join(f"{a} -> {b}" for a, b in edges) + "\n" + EDGES_CLOSE
+    body = "\n".join(f"{a} --[{lab}]--> {b}" if lab else f"{a} -> {b}" for a, b, lab in edges)
+    return EDGES_OPEN + "\n" + body + "\n" + EDGES_CLOSE
 
 
 def process_pdf(pdf_path: str, vision: bool = False, client: Any = None) -> str:

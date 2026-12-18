@@ -88,6 +88,46 @@ def test_junction_fan_in():
     assert sorted(fe.extract_edges(page)) == [("A", "B"), ("D", "B")]
 
 
+def _decision_page(labels, extra_text=()):
+    """A with two elbow connectors to B (left) and D (right); labels = [(text, x, y)]."""
+    boxes = {"A": fitz.Rect(100, 50, 200, 80), "B": fitz.Rect(20, 200, 120, 230), "D": fitz.Rect(180, 260, 280, 290)}
+    page = _page(
+        [[(130, 80), (130, 140), (70, 140), (70, 200)], [(170, 80), (170, 140), (230, 140), (230, 260)]],
+        boxes=boxes,
+    )
+    for text, x, y in list(labels) + list(extra_text):
+        page.insert_text((x, y), text, fontsize=8)
+    return page
+
+
+def test_labeled_edges_one_to_one():
+    page = _decision_page([("YES", 112, 110), ("NO", 175, 150)])
+    got = sorted(fe.extract_labeled_edges(page), key=lambda e: e[1])
+    assert got == [("A", "B", "YES"), ("A", "D", "NO")]
+
+
+def test_label_too_long_or_too_far_not_attached():
+    page = _decision_page([("this is a long caption", 112, 110), ("NO", 255, 200)])
+    assert sorted(fe.extract_labeled_edges(page), key=lambda e: e[1]) == [("A", "B", None), ("A", "D", None)]
+
+
+def test_label_outside_drawing_cluster_ignored():
+    page = _decision_page([("p.3", 85, 800)])
+    assert all(lab is None for _, _, lab in fe.extract_labeled_edges(page))
+
+
+def test_unlabeled_connector_unchanged_and_projection():
+    page = _page([[(150, 80), (150, 150)], [(150, 180), (150, 250)]])
+    assert fe.extract_labeled_edges(page) == [("A", "B", None), ("B", "C", None)]
+    assert fe.extract_edges(page) == [("A", "B"), ("B", "C")]
+
+
+def test_labels_disabled_by_config(monkeypatch):
+    page = _decision_page([("YES", 112, 110), ("NO", 175, 150)])
+    monkeypatch.setattr(fe, "load_label_config", lambda: dict(fe.LABEL_FALLBACKS, enabled=False))
+    assert all(lab is None for _, _, lab in fe.extract_labeled_edges(page))
+
+
 def test_empty_and_small_pages():
     doc = fitz.open()
     page = doc.new_page()
@@ -139,3 +179,28 @@ def test_p14_score_reported():
     print(f"P14 EDGES (node-label containment) precision={fp:.3f} recall={fr:.3f} f1={ff:.3f}")
     for e in hyp:
         print("  ", e[0][:14], "->", e[1][:14])
+
+
+@pytest.mark.skipif(not (os.path.exists(PDF) and os.path.exists(REFS)), reason="local eval data missing")
+def test_p14_labeled_edge_f1_reported():
+    refs = json.load(open(REFS, encoding="utf-8"))["p14"]
+    ref = refs.get("edges_labeled")
+    if not ref:
+        pytest.skip("refs.json has no edges_labeled")
+    page = fitz.open(PDF)[0]
+    nodes = fe.find_nodes(page, heading=True)
+    hyp = fe.extract_labeled_edges(page, nodes=nodes)
+    triples = {(a, b, l) for a, b, l in hyp if l}
+    names = refs["nodes"]
+
+    def hit(src_key, dst_key, label):
+        s, d = names[src_key], names[dst_key]
+        return any(label == l and s in a and d in b for a, b, l in triples)
+
+    found = [hit(r["src"], r["dst"], r["label"]) for r in ref]
+    tp = sum(found)
+    p = tp / len([t for t in triples]) if triples else 0.0
+    r_ = tp / len(ref)
+    f1 = 2 * p * r_ / (p + r_) if p + r_ else 0.0
+    print(f"\nP14 LABELED EDGES hyp={len(triples)} ref={len(ref)} precision={p:.3f} recall={r_:.3f} f1={f1:.3f}")
+    assert r_ == 1.0

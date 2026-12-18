@@ -321,7 +321,7 @@ def main() -> int:
         rep.row("native_no_loss", all(r >= 0.999 for r in ratios.values()) and bool(ratios), n_pages=len(ratios),
                 min_covered=round(min(ratios.values()) if ratios else 0.0, 5), wall_s=round(wall_n, 1))
         p14_pos = native_idx.index(0) + 1 if 0 in native_idx else 1
-        n_edges = (on_n.get(p14_pos, "").count(" -> "))
+        n_edges = (on_n.get(p14_pos, "").count("->"))
         rep.row("flowchart_edges_section", mop.EDGES_OPEN in on_n.get(p14_pos, ""), n_edges=n_edges,
                 off_has_section=mop.EDGES_OPEN in off_n.get(p14_pos, ""))
 

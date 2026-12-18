@@ -1,13 +1,17 @@
 name: model-bakeoff
 
-# Phase 22 plan 10 (D12): >=16 GB Windows CPU model bake-off. Manual dispatch only.
+# Phase 22 plan 10 (D12): >=16 GB Windows CPU model bake-off. Manual dispatch, plus push of this file on ci/windows-e2e
+# (dispatch-only workflows are not dispatchable until they exist on the default branch).
 # Per candidate (scripts/ci/bakeoff/candidates.json): load viability with pinned llama-cpp-python,
 # one bumped-runtime retry, peak RSS at n_ctx 16384, prefill/decode tok/s on synthetic filler;
 # then the QA stack is reused via answer-qa.yml (workflow_call) for correct_rate, hallucinations,
 # reasoning (flow questions) and long-context (attach questions) slices.
-# SECURITY: the qa job passes `secrets: inherit` (QA_KEY). Only workflow_dispatch triggers this file,
-# no pull_request. Artifacts and logs are metrics-only (numbers, enums, error class names).
+# SECURITY: the qa job passes `secrets: inherit` (QA_KEY). Triggers: workflow_dispatch and same-repo push (ci/windows-e2e, this file only),
+# never pull_request. Artifacts and logs are metrics-only (numbers, enums, error class names).
 on:
+  push:
+    branches: [ci/windows-e2e]
+    paths: [.github/workflows/model-bakeoff.yml]
   workflow_dispatch:
     inputs:
       bumped_llama_cpp_version:

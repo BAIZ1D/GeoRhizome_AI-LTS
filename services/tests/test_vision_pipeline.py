@@ -332,6 +332,47 @@ def test_heading_strip_emitted_as_heading_not_figure(pipe, stub, tmp_path):
     assert pipe.VLM_FIGURE_OPEN not in out
 
 
+def decision_pdf(path):
+    """A fans out to B and C by two unlabeled arrows (no native label text)."""
+    doc = fitz.open()
+    page = doc.new_page()
+    _jp(page, 40, PARA1)
+    boxes = {"A": fitz.Rect(200, 150, 400, 200), "B": fitz.Rect(100, 330, 300, 380), "C": fitz.Rect(320, 400, 520, 450)}
+    heads = {"A": "判定", "B": "調査開始", "C": "措置の実施"}
+    sh = page.new_shape()
+    for r in boxes.values():
+        sh.draw_rect(r)
+        sh.finish(color=(0, 0, 0))
+    for x0, x1, y1 in ((250, 200, 330), (350, 420, 400)):
+        sh.draw_polyline([(x0, 200), (x0, 260), (x1, 260), (x1, y1)])
+        sh.finish(color=(0, 0, 0), closePath=False)
+        sh.draw_polyline([(x1 - 3, y1 - 6), (x1, y1), (x1 + 3, y1 - 6)])
+        sh.finish(color=(0, 0, 0), closePath=False)
+    sh.commit()
+    for k, r in boxes.items():
+        page.insert_text((r.x0 + 8, r.y0 + 20), heads[k], fontname="japan", fontsize=11)
+    doc.save(path)
+    return path
+
+
+def test_vlm_label_fallback_for_missing_decision_labels(pipe, stub, tmp_path):
+    stub.text = "はい"
+    pdf = decision_pdf(str(tmp_path / "d.pdf"))
+    out = _run(pipe, pdf, vision=True)
+    calls = stub.ocr_calls()
+    assert 1 <= len(calls) <= 3  # vlm_max_calls_per_page
+    assert all(c[1]["kind"] == "text" for c in calls)
+    assert "--[はい]-->" in out
+
+
+def test_vlm_label_fallback_off_when_vision_off_or_failing(pipe, tmp_path, monkeypatch):
+    pdf = decision_pdf(str(tmp_path / "d.pdf"))
+    monkeypatch.setenv("VISION_BASE_PATH", "http://127.0.0.1:9")  # unreachable
+    off = _run(pipe, pdf, vision=False)
+    on = _run(pipe, pdf, vision=True)
+    assert on == off and "--[" not in on and "判定 -> 調査開始" in on
+
+
 # runs last: main() reroutes parser messages globally, which disturbs later pymupdf4llm calls
 def test_main_vision_flag_parsing(pipe, tmp_path, monkeypatch, capsys):
     seen = {}

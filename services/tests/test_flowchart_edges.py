@@ -204,3 +204,61 @@ def test_p14_labeled_edge_f1_reported():
     f1 = 2 * p * r_ / (p + r_) if p + r_ else 0.0
     print(f"\nP14 LABELED EDGES hyp={len(triples)} ref={len(ref)} precision={p:.3f} recall={r_:.3f} f1={f1:.3f}")
     assert r_ == 1.0
+
+
+# --- 22-07: label_reader (VLM fallback hook; the module itself stays model-free) -------
+def test_label_reader_called_for_unlabeled_decision_connectors():
+    page = _decision_page([])
+    rects = []
+
+    def reader(rect):
+        rects.append(rect)
+        return "はい" if rect[0] < 100 else "いいえ"
+
+    got = sorted(fe.extract_labeled_edges(page, label_reader=reader), key=lambda e: e[1])
+    assert got == [("A", "B", "はい"), ("A", "D", "いいえ")]
+    assert len(rects) == 2
+    for x0, y0, x1, y1 in rects:  # crop = connector midpoint +- crop_margin_pt
+        assert (x1 - x0, y1 - y0) == (48.0, 48.0)
+
+
+def test_label_reader_skipped_for_labeled_and_non_decision():
+    calls = []
+    page = _decision_page([("YES", 112, 110), ("NO", 175, 150)])
+    assert fe.extract_labeled_edges(page, label_reader=lambda r: calls.append(r) or "x") == fe.extract_labeled_edges(page)
+    assert calls == []
+    chain = _page([[(150, 80), (150, 150)], [(150, 180), (150, 250)]])  # no node with 2 outgoing
+    fe.extract_labeled_edges(chain, label_reader=lambda r: calls.append(r) or "x")
+    assert calls == []
+
+
+def test_label_reader_partial_only_missing(monkeypatch):
+    page = _decision_page([("YES", 112, 110)])
+    calls = []
+    got = sorted(fe.extract_labeled_edges(page, label_reader=lambda r: calls.append(r) or "NO2"), key=lambda e: e[1])
+    assert got == [("A", "B", "YES"), ("A", "D", "NO2")]
+    assert len(calls) == 1
+
+
+def test_label_reader_call_cap_and_config_off(monkeypatch):
+    page = _decision_page([])
+    calls = []
+    monkeypatch.setattr(fe, "load_label_config", lambda: dict(fe.LABEL_FALLBACKS, vlm_max_calls_per_page=1))
+    fe.extract_labeled_edges(page, label_reader=lambda r: calls.append(r) or "a")
+    assert len(calls) == 1
+    calls.clear()
+    monkeypatch.setattr(fe, "load_label_config", lambda: dict(fe.LABEL_FALLBACKS, vlm_fallback=False))
+    fe.extract_labeled_edges(page, label_reader=lambda r: calls.append(r) or "a")
+    assert calls == []
+
+
+def test_label_reader_failure_or_junk_leaves_unlabeled():
+    page = _decision_page([])
+
+    def boom(rect):
+        raise RuntimeError("vlm down")
+
+    assert all(l is None for _, _, l in fe.extract_labeled_edges(page, label_reader=boom))
+    assert all(l is None for _, _, l in fe.extract_labeled_edges(page, label_reader=lambda r: None))
+    assert all(l is None for _, _, l in fe.extract_labeled_edges(page, label_reader=lambda r: "x" * 40))
+    assert all(l is None for _, _, l in fe.extract_labeled_edges(page, labels=False, label_reader=lambda r: "a"))

@@ -18,7 +18,7 @@ import json
 import math
 import os
 import unicodedata
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 FALLBACKS: Dict[str, float] = {
     "snap_tolerance_pt": 3.0,  # connector end -> box border distance
@@ -247,10 +247,17 @@ def extract_labeled_edges(
     nodes: Optional[Sequence[Node]] = None,
     snap_tolerance_pt: Optional[float] = None,
     labels: Optional[bool] = None,
+    label_reader: Optional[Callable[[Tuple[float, float, float, float]], Optional[str]]] = None,
 ) -> List[Tuple[str, str, Optional[str]]]:
     """Directed (src_text, dst_text, label|None) triples. A label is native text near
     a connector (one label per connector, one connector per label); a connector's
-    label applies to every edge it produces. Deduplicated on (src, dst, label)."""
+    label applies to every edge it produces. Deduplicated on (src, dst, label).
+
+    ``label_reader(rect)`` (optional, e.g. a VLM closure supplied by the pipeline; this module
+    stays model-free) is asked for the text inside a small crop (``crop_margin_pt``) around the
+    midpoint of every *decision* connector (its source has >= 2 outgoing connectors) that still
+    has no geometry label, at most ``vlm_max_calls_per_page`` times per call. Errors, empty or
+    over-long answers leave the edge unlabeled."""
     try:
         cfg = load_edge_config()
         lcfg = load_label_config()
@@ -305,6 +312,28 @@ def extract_labeled_edges(
                     used_c.add(ci)
                     assigned[ci] = cands[li][0]
 
+        if use_labels and label_reader is not None and bool(lcfg["vlm_fallback"]):
+            out_deg: Dict[str, int] = {}
+            for _, pairs in conns:
+                for src in {a for a, _ in pairs}:
+                    out_deg[src] = out_deg.get(src, 0) + 1
+            budget = int(lcfg["vlm_max_calls_per_page"])
+            margin = float(lcfg["crop_margin_pt"])
+            for ci, (polys, pairs) in enumerate(conns):
+                if budget <= 0:
+                    break
+                if ci in assigned or not any(out_deg.get(a, 0) >= 2 for a, _ in pairs):
+                    continue
+                mx, my = _polyline_mid(polys[0])
+                budget -= 1
+                try:
+                    got = label_reader((mx - margin, my - margin, mx + margin, my + margin))
+                except Exception:
+                    got = None
+                got = _norm("".join(str(got).split())) if got else ""
+                if got and len(got) <= int(lcfg["max_chars"]):
+                    assigned[ci] = got
+
         edges: List[Tuple[str, str, Optional[str]]] = []
         for ci, (_, pairs) in enumerate(conns):
             for a, b in pairs:
@@ -314,6 +343,19 @@ def extract_labeled_edges(
         return edges
     except Exception:
         return []
+
+
+def _polyline_mid(pl: Sequence[Pt]) -> Pt:
+    """Point at half the arc length of a polyline."""
+    total = sum(_d(pl[k], pl[k + 1]) for k in range(len(pl) - 1))
+    half = total / 2.0
+    for k in range(len(pl) - 1):
+        seg = _d(pl[k], pl[k + 1])
+        if seg >= half and seg > 0:
+            t = half / seg
+            return (pl[k][0] + t * (pl[k + 1][0] - pl[k][0]), pl[k][1] + t * (pl[k + 1][1] - pl[k][1]))
+        half -= seg
+    return pl[0]
 
 
 def _sources(tail: Pt, own: int, lines, nodes, tol: float, heads, head_at, chain: Optional[List[int]] = None) -> List[int]:

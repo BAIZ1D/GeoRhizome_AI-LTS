@@ -516,14 +516,33 @@ def vlm_figures(page: Any, vcfg: Dict[str, Any], client: Any, cands: List[Dict[s
     return found
 
 
-def flowchart_edges_section(page: Any, vcfg: Dict[str, Any]) -> str:
+def vlm_label_reader(page: Any, vcfg: Dict[str, Any], client: Any):
+    """Closure for flowchart_edges.extract_labeled_edges(label_reader=...): one VisionClient.read
+    (kind="text", existing verification guards) on a small crop. None when the VLM is off (D7)."""
+    if client is None or getattr(client, "disabled", True):
+        return None
+
+    def read(rect: Tuple[float, float, float, float]) -> Any:
+        if client.disabled:
+            return None
+        clip = fitz.Rect(*rect) & page.rect
+        if clip.is_empty:
+            return None
+        img = render_picture(page, (clip.x0, clip.y0, clip.x1, clip.y1), vcfg)
+        return client.read(vision_client.png_bytes(img), "text", img.width * img.height)
+
+    return read
+
+
+def flowchart_edges_section(page: Any, vcfg: Dict[str, Any], client: Any = None) -> str:
     """Geometry-recovered flowchart edges ("heading -> heading" or "heading --[label]--> heading" per line); model-free, so it
     never depends on the VLM flag or service (flowchart_edge_source == "geometry")."""
     if flowchart_edges is None or vcfg.get("flowchart_edge_source") != "geometry":
         return ""
     try:
         nodes = flowchart_edges.find_nodes(page, heading=True)
-        edges = flowchart_edges.extract_labeled_edges(page, nodes=nodes)
+        edges = flowchart_edges.extract_labeled_edges(
+            page, nodes=nodes, label_reader=vlm_label_reader(page, vcfg, client))
     except Exception:
         return ""
     if not edges:
@@ -627,7 +646,7 @@ def process_pdf(pdf_path: str, vision: bool = False, client: Any = None) -> str:
                 fallback_noted = True
                 sys.stderr.write(f"[markitdown_ocr] VLM disabled ({client.reason}); continuing without it\n")
                 write_progress(pdf_path, page_num, total_pages, "fallback")
-            edges_md = flowchart_edges_section(page, vcfg)
+            edges_md = flowchart_edges_section(page, vcfg, client)
             if edges_md:
                 cleaned_md = (cleaned_md + "\n\n" + edges_md).strip()
 

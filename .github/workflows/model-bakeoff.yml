@@ -11,7 +11,7 @@ name: model-bakeoff
 on:
   push:
     branches: [ci/windows-e2e]
-    paths: [.github/workflows/model-bakeoff.yml, "scripts/ci/bakeoff/**"]
+    paths: [.github/workflows/model-bakeoff.yml, "scripts/ci/bakeoff/**", scripts/ci/qa/decrypt_qa_bundle.sh]
   workflow_dispatch:
     inputs:
       bumped_llama_cpp_version:
@@ -103,6 +103,13 @@ jobs:
             cp "$OUT" bench-out/bench-pinned.json
             if install_rt "$BUMPED"; then run_bench "$BUMPED"; else
               echo '{"id":"${{ matrix.id }}","runtime":"'"$BUMPED"'","load_ok":false,"error_class":"InstallFailed","rss_gb":0.0,"prefill_tps":0.0,"decode_tps":0.0}' > "$OUT"
+            fi
+            # Diagnostics when the bumped runtime also fails. Bench job has no QA data or secrets,
+            # so library error text is safe to print here.
+            if ! loaded; then
+              $PY -c "import llama_cpp,sys;print('llama_cpp', llama_cpp.__version__)" 2>&1 | tail -5 || true
+              $PY -c "import sys;from llama_cpp import Llama;Llama(model_path=sys.argv[1], n_ctx=512, verbose=True)" \
+                "bakeoff-models/${{ matrix.filename }}" 2>&1 | tail -25 || true
             fi
           fi
           {

@@ -1,0 +1,27 @@
+{
+  "candidates": [
+    {
+      "id": "qwen35-4b",
+      "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+      "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "chat_template_mode": "qwen35_nothink"
+    },
+    {
+      "id": "qwen3-4b-instruct-2507",
+      "repo_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+      "chat_template_mode": "gguf"
+    },
+    {
+      "id": "gemma4-e4b",
+      "repo_id": "unsloth/gemma-4-E4B-it-GGUF",
+      "filename": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "revision": "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+      "chat_template_mode": "gguf"
+    }
+  ],
+  "pinned_llama_cpp_python": "0.3.19",
+  "bumped_llama_cpp_python": "0.3.38"
+}

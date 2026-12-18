@@ -18,6 +18,29 @@ on:
         description: "llama-cpp-python version for this run (pinned default matches install.ps1)"
         type: string
         default: "0.3.19"
+      llm_revision:
+        description: "Optional HF commit sha for the candidate GGUF (pinned by the bake-off)"
+        type: string
+        default: ""
+      artifact_suffix:
+        description: "Suffix for the metrics artifact name (bake-off matrix legs)"
+        type: string
+        default: ""
+  # Phase 22-10: reused by model-bakeoff.yml (same inputs; caller passes `secrets: inherit`).
+  workflow_call:
+    inputs:
+      llm_candidate:
+        type: string
+        default: ""
+      llama_cpp_version:
+        type: string
+        default: "0.3.19"
+      llm_revision:
+        type: string
+        default: ""
+      artifact_suffix:
+        type: string
+        default: ""
   push:
     branches:
       - ci/windows-e2e
@@ -34,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: answer-qa-${{ github.ref }}
+  group: answer-qa-${{ github.ref }}-${{ inputs.artifact_suffix }}
   cancel-in-progress: true
 
 jobs:
@@ -112,6 +135,7 @@ jobs:
         env:
           LLM_CANDIDATE: ${{ inputs.llm_candidate }}
           LLAMA_CPP_VERSION: ${{ inputs.llama_cpp_version }}
+          LLM_REVISION: ${{ inputs.llm_revision }}
         run: |
           $ErrorActionPreference = 'Continue'
           $Root = Join-Path $env:USERPROFILE '.georhizome\source'
@@ -129,7 +153,9 @@ jobs:
             $parts = $env:LLM_CANDIDATE -split '::'
             if ($parts.Count -ne 2) { Write-Host '[FAIL] llm_candidate must be repo::filename'; exit 1 }
             $models = Join-Path $env:USERPROFILE '.georhizome\storage\models'
-            & (Join-Path $Root ".venv\Scripts\hf.exe") download $parts[0] $parts[1] --local-dir $models
+            $hfArgs = @('download', $parts[0], $parts[1], '--local-dir', $models)
+            if ($env:LLM_REVISION) { $hfArgs += @('--revision', $env:LLM_REVISION) }
+            & (Join-Path $Root ".venv\Scripts\hf.exe") @hfArgs
             if ($LASTEXITCODE -ne 0) { Write-Host '[FAIL] candidate download'; exit 1 }
             $am = Join-Path $Root 'config\active_models.json'
             $j = if (Test-Path $am) { Get-Content $am -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
@@ -178,7 +204,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: answer-qa-metrics
+          name: answer-qa-metrics${{ inputs.artifact_suffix }}
           if-no-files-found: ignore
           path: |
             qa-out/qa-metrics.jsonl

@@ -77,3 +77,13 @@ def test_summary_and_no_text_leak(tmp_path):
 
 def test_norm_folds_cjk_radical_char():
     assert s.norm("警察署⻑") == s.norm("警察署長")
+
+
+def test_summarize_bakeoff_slices():
+    rows = [
+        dict(s.score_item("第一条 無電柱化", Q), path="attach"),
+        dict(s.score_item("x", dict(Q, id="f1", type="flow")), path="embed"),
+    ]
+    sm = s.summarize(rows)
+    assert (sm["reasoning_n"], sm["reasoning_ok"]) == (1, 0)
+    assert (sm["long_ctx_n"], sm["long_ctx_ok"]) == (1, 1)

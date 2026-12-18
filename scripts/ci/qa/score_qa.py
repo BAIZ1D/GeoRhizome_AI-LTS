@@ -92,6 +92,12 @@ def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "refuse_ok": sum(1 for r in ref if r["pass"]),
         "refuse_n": len(ref),
         "hallucinations": sum(1 for r in rows if r.get("hallucination")),
+        # D12 bake-off slices (counts only): multi-step reasoning = flow questions,
+        # long-context = attachment-path questions. "path" is added by main() from the QA set.
+        "reasoning_n": sum(1 for r in rows if r.get("type") == "flow"),
+        "reasoning_ok": sum(1 for r in rows if r.get("type") == "flow" and r["pass"]),
+        "long_ctx_n": sum(1 for r in rows if r.get("path") == "attach"),
+        "long_ctx_ok": sum(1 for r in rows if r.get("path") == "attach" and r["pass"]),
     }
 
 
@@ -107,7 +113,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     for line in Path(a.answers).read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
-            rows.append(score_item(r.get("answer", ""), qs[r["id"]], r.get("source_text", ""), r.get("ms", 0)))
+            row = score_item(r.get("answer", ""), qs[r["id"]], r.get("source_text", ""), r.get("ms", 0))
+            row["path"] = qs[r["id"]].get("path")
+            rows.append(row)
     Path(a.out).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     Path(a.summary).write_text(json.dumps(summarize(rows)), encoding="utf-8")
     return 0

@@ -1,0 +1,196 @@
+name: model-bakeoff
+
+# Phase 22 plan 10 (D12): >=16 GB Windows CPU model bake-off. Manual dispatch only.
+# Per candidate (scripts/ci/bakeoff/candidates.json): load viability with pinned llama-cpp-python,
+# one bumped-runtime retry, peak RSS at n_ctx 16384, prefill/decode tok/s on synthetic filler;
+# then the QA stack is reused via answer-qa.yml (workflow_call) for correct_rate, hallucinations,
+# reasoning (flow questions) and long-context (attach questions) slices.
+# SECURITY: the qa job passes `secrets: inherit` (QA_KEY). Only workflow_dispatch triggers this file,
+# no pull_request. Artifacts and logs are metrics-only (numbers, enums, error class names).
+on:
+  workflow_dispatch:
+    inputs:
+      bumped_llama_cpp_version:
+        description: "llama-cpp-python version tried once if the pinned 0.3.19 cannot load a model"
+        type: string
+        default: "0.3.38"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-bakeoff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      pinned: ${{ steps.m.outputs.pinned }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          d = json.load(open("scripts/ci/bakeoff/candidates.json", encoding="utf-8"))
+          print("matrix=" + json.dumps({"include": d["candidates"]}))
+          print("pinned=" + d["pinned_llama_cpp_python"])
+          PY
+
+  bench:
+    needs: candidates
+    runs-on: windows-2025
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.candidates.outputs.matrix) }}
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PYTHONUTF8: "1"
+      PINNED: ${{ needs.candidates.outputs.pinned }}
+      BUMPED: ${{ inputs.bumped_llama_cpp_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache candidate GGUF (pinned revision)
+        uses: actions/cache@v4
+        with:
+          path: bakeoff-models
+          key: bakeoff-${{ matrix.id }}-${{ matrix.revision }}
+
+      - name: Download GGUF (pinned revision, exit code checked)
+        shell: bash
+        run: |
+          python -m venv .venv-bench
+          PY=.venv-bench/Scripts/python
+          $PY -m pip install --quiet "huggingface_hub>=1.3,<2" psutil
+          if [ $? -ne 0 ]; then echo "[FAIL] pip install"; exit 1; fi
+          .venv-bench/Scripts/hf download "${{ matrix.repo_id }}" "${{ matrix.filename }}" \
+            --revision "${{ matrix.revision }}" --local-dir bakeoff-models
+          if [ $? -ne 0 ]; then echo "[FAIL] model download"; exit 1; fi
+
+      - name: Load + speed bench (pinned runtime, one bumped retry)
+        shell: bash
+        run: |
+          PY=.venv-bench/Scripts/python
+          mkdir -p bench-out
+          OUT=bench-out/bench.json
+          install_rt() {
+            $PY -m pip install --quiet "llama-cpp-python==$1" --only-binary llama-cpp-python \
+              --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+          }
+          run_bench() {
+            $PY scripts/ci/bakeoff/bench_llm.py load --model "bakeoff-models/${{ matrix.filename }}" --out "$OUT" \
+              --id "${{ matrix.id }}" --runtime "$1" --chat-template-mode "${{ matrix.chat_template_mode }}"
+          }
+          loaded() { $PY -c "import json,sys;sys.exit(0 if json.load(open('$OUT'))['load_ok'] else 1)"; }
+          if install_rt "$PINNED"; then run_bench "$PINNED"; else
+            echo "[WARN] pinned runtime install failed"
+            echo '{"id":"${{ matrix.id }}","runtime":"'"$PINNED"'","load_ok":false,"error_class":"InstallFailed","rss_gb":0.0,"prefill_tps":0.0,"decode_tps":0.0}' > "$OUT"
+          fi
+          if ! loaded; then
+            echo "[INFO] pinned $PINNED could not load; retrying once with $BUMPED"
+            cp "$OUT" bench-out/bench-pinned.json
+            if install_rt "$BUMPED"; then run_bench "$BUMPED"; else
+              echo '{"id":"${{ matrix.id }}","runtime":"'"$BUMPED"'","load_ok":false,"error_class":"InstallFailed","rss_gb":0.0,"prefill_tps":0.0,"decode_tps":0.0}' > "$OUT"
+            fi
+          fi
+          {
+            echo "## bench ${{ matrix.id }}"
+            echo '```json'; cat "$OUT"; echo; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload bench metrics (numeric only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bakeoff-bench-${{ matrix.id }}
+          if-no-files-found: ignore
+          path: bench-out/bench.json
+
+  plan:
+    needs: [candidates, bench]
+    if: always() && needs.candidates.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      qa_matrix: ${{ steps.p.outputs.qa_matrix }}
+      count: ${{ steps.p.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bakeoff-bench-*
+          path: dl-bench
+      - id: p
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          cands = {c["id"]: c for c in json.load(open("scripts/ci/bakeoff/candidates.json", encoding="utf-8"))["candidates"]}
+          inc = []
+          for cid, c in cands.items():
+              p = f"dl-bench/bakeoff-bench-{cid}/bench.json"
+              if not os.path.exists(p):
+                  continue
+              b = json.load(open(p, encoding="utf-8"))
+              if b.get("load_ok"):
+                  inc.append({"id": cid, "candidate": f"{c['repo_id']}::{c['filename']}",
+                              "revision": c["revision"], "runtime": b["runtime"]})
+          print("qa_matrix=" + json.dumps({"include": inc}))
+          print("count=" + str(len(inc)))
+          PY
+
+  qa:
+    needs: plan
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.qa_matrix) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/answer-qa.yml
+    with:
+      llm_candidate: ${{ matrix.candidate }}
+      llm_revision: ${{ matrix.revision }}
+      llama_cpp_version: ${{ matrix.runtime }}
+      artifact_suffix: -${{ matrix.id }}
+    secrets: inherit
+
+  report:
+    needs: [plan, qa]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bakeoff-bench-*
+          path: dl-bench
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: answer-qa-metrics-*
+          path: dl-qa
+      - name: Aggregate (numbers only)
+        run: |
+          mkdir -p legs
+          for d in dl-bench/bakeoff-bench-*; do
+            id="${d##*bakeoff-bench-}"
+            mkdir -p "legs/$id"
+            cp "$d/bench.json" "legs/$id/"
+            q="dl-qa/answer-qa-metrics-$id"
+            if [ -d "$q" ]; then cp "$q"/summary.json "$q"/qa-metrics.jsonl "legs/$id/" 2>/dev/null || true; fi
+          done
+          python3 scripts/ci/bakeoff/bench_llm.py aggregate --legs legs --out bakeoff-table.md
+          { echo "## model bake-off"; cat bakeoff-table.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bakeoff-table
+          path: bakeoff-table.md

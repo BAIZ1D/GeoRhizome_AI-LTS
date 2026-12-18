@@ -1,0 +1,5 @@
+No separate reasoning/long-context question files exist (they would be secret data).
+Both slices come from the encrypted QA set (ci-artifacts/qa/qa_set.bundle.enc), already tagged:
+  reasoning = questions with type "flow"  (multi-step flowchart edge following)
+  long_ctx  = questions with path "attach" (whole-document attachment context)
+score_qa.py summarize() emits reasoning_n/ok and long_ctx_n/ok counts only.

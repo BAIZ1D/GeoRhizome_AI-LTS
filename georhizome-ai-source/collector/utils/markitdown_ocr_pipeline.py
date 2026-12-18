@@ -111,7 +111,8 @@ def collapse_cjk_spacing(text: str) -> str:
     """Collapse whitespace between CJK/Kana characters incorrectly inserted by Tesseract word segmentation."""
     if not text:
         return ""
-    return re.sub(r'(?<=[\u4E00-\u9FFF\u3040-\u30FF])\s+(?=[\u4E00-\u9FFF\u3040-\u30FF])', '', text)
+    # Horizontal whitespace only: newlines (one figure text box per line) must survive.
+    return re.sub(r'(?<=[\u4E00-\u9FFF\u3040-\u30FF])[^\S\r\n]+(?=[\u4E00-\u9FFF\u3040-\u30FF])', '', text)
 
 def clean_text(text: str) -> str:
     """Remove garbled CID font artifacts, parser status lines, perform NFKC normalization, CJK whitespace collapsing, and space cleanup."""
@@ -153,16 +154,19 @@ def native_ratio(block: str, native_text: str) -> float:
     return sum(g in native for g in grams) / len(grams)
 
 
+FIGURE_Y_BAND_PT = 10.0
+
+
 def figure_text(page: Any, min_area_ratio: float = 0.05) -> str:
-    """Native text of the page's figures, one text box per line, in content
-    order. Figures = vector drawing clusters (flowcharts are lines + boxes,
+    """Native text of the page's figures, one text box per line, in reading
+    order (y band, then x). Figures = vector drawing clusters (flowcharts are lines + boxes,
     not images) covering at least ``min_area_ratio`` of the page."""
     try:
         page_area = abs(page.rect)
         rects = [r for r in page.cluster_drawings() if page_area and abs(r) / page_area >= min_area_ratio]
         if not rects:
             return ""
-        lines = []
+        found = []
         for b in page.get_text("blocks"):
             if len(b) > 6 and b[6] != 0:  # image block
                 continue
@@ -170,8 +174,9 @@ def figure_text(page: Any, min_area_ratio: float = 0.05) -> str:
             if any(r.x0 <= cx <= r.x1 and r.y0 <= cy <= r.y1 for r in rects):
                 t = re.sub(r"\s*\n\s*", "", b[4]).strip()
                 if t:
-                    lines.append(t)
-        return "\n".join(lines)
+                    found.append((int(cy // FIGURE_Y_BAND_PT), b[0], t))
+        found.sort(key=lambda f: (f[0], f[1]))  # (y band, x), not content-stream order
+        return "\n".join(t for _, _, t in found)
     except Exception:
         return ""
 

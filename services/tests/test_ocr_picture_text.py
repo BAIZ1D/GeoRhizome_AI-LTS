@@ -30,3 +30,14 @@ def test_fig_text_replaces_row_order_once():
 def test_ocr_picture_text_still_dropped():
     out = m.clean_text(m.keep_native_picture_text("本文です。\n" + RASTER, NATIVE, 0.9))
     assert "公雷" not in out and "本文です" in out
+
+
+def test_collapse_cjk_spacing_keeps_newlines():
+    assert m.collapse_cjk_spacing("要措置区域\n形質変更") == "要措置区域\n形質変更"
+    assert m.collapse_cjk_spacing("要 措 置") == "要措置"
+    assert m.collapse_cjk_spacing("要　措") == "要措"
+
+
+def test_figure_text_lines_survive_clean_text():
+    out = m.clean_text("要措置区域\n形質変更時要届出区域\n該当する")
+    assert out.split("\n") == ["要措置区域", "形質変更時要届出区域", "該当する"]

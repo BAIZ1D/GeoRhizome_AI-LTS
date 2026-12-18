@@ -11,7 +11,7 @@ name: model-bakeoff
 on:
   push:
     branches: [ci/windows-e2e]
-    paths: [.github/workflows/model-bakeoff.yml]
+    paths: [.github/workflows/model-bakeoff.yml, "scripts/ci/bakeoff/**"]
   workflow_dispatch:
     inputs:
       bumped_llama_cpp_version:

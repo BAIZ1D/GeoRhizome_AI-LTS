@@ -30,8 +30,12 @@ def strip_think(s: str) -> str:
     return _THINK_OPEN.sub("", _THINK.sub("", s or ""))
 
 
+# CJK-radical glyphs some PDFs emit that NFKC does not fold (e.g. U+2ED1 in 警察署⻑)
+_FOLD = {0x2ED1: "長"}
+
+
 def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s or "").lower()
+    s = unicodedata.normalize("NFKC", s or "").translate(_FOLD).lower()
     return "".join(c for c in s if unicodedata.category(c)[0] not in ("Z", "P", "C"))
 
 

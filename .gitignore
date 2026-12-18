@@ -27,3 +27,4 @@ config/llm_runtime.json
 *.pdf.progress
 ci-artifacts/plain/
 scripts/eval/vision/eval-data/
+scripts/eval/qa/eval-data/

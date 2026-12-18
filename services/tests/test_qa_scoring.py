@@ -73,3 +73,7 @@ def test_summary_and_no_text_leak(tmp_path):
     blob = json.dumps(rows, ensure_ascii=False)
     assert secret not in blob and "第一条" not in blob
     assert set(rows[0]) == {"id", "type", "pass", "refused", "hallucination", "quote_valid", "total_ms", "answer_chars"}
+
+
+def test_norm_folds_cjk_radical_char():
+    assert s.norm("警察署⻑") == s.norm("警察署長")

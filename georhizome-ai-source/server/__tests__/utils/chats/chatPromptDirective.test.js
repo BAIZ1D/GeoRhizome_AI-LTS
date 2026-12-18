@@ -16,4 +16,14 @@ describe("chatPrompt system directive", () => {
     expect(p).toMatch(/ページ/);
     expect(p).not.toMatch(/Example/i);
   });
+
+  test("instructs exact refusal phrases and stays short", async () => {
+    const p = await chatPrompt(null);
+    expect(p).toContain("「資料に記載がありません」");
+    expect(p).toContain('"This is not stated in the documents."');
+    expect(p).toMatch(/verbatim/);
+    expect(p).toMatch(/EXACT SAME LANGUAGE/);
+    // pre-change directive was 719 chars incl. "BASE\n\n"; keep within +120
+    expect(p.length).toBeLessThan(719 + 120);
+  });
 });

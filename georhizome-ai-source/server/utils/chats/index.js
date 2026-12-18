@@ -4,6 +4,7 @@ const { resetMemory } = require("./commands/reset");
 const { convertToPromptHistory } = require("../helpers/chat/responses");
 const { SlashCommandPresets } = require("../../models/slashCommandsPresets");
 const { SystemPromptVariables } = require("../../models/systemPromptVariables");
+const { REFUSAL } = require("../helpers/llmReasoning");
 
 const VALID_COMMANDS = {
   "/reset": resetMemory,
@@ -117,8 +118,7 @@ async function chatPrompt(workspace, user = null, answerLength = "default") {
   }
 
   // System-Wide Strict Factuality & Citation Constraints
-  basePrompt +=
-    "\n\nSystem Directive:\n1. CRITICAL: You MUST answer in the EXACT SAME LANGUAGE as the user's prompt. If they ask in Japanese, answer in Japanese. If English, answer in English.\n2. Answer using only wording from the provided text. If the text doesn't state it, say so. Don't add information.\n3. When the text answers the question, begin by quoting the most relevant sentence verbatim in 「」 (Japanese) or quotation marks (English), then explain in 1-2 full sentences, in the user's language, how that quote answers the question. Never reply with only the quote.\n4. Write any citation in the same language as the answer: in Japanese write （1ページ）, not 'Page 1'.";
+  basePrompt += `\n\nSystem Directive:\n1. CRITICAL: You MUST answer in the EXACT SAME LANGUAGE as the user's prompt. If they ask in Japanese, answer in Japanese. If English, answer in English.\n2. Answer using only wording from the provided text. If the text doesn't state it, reply exactly 「${REFUSAL.ja}」 (Japanese) or "${REFUSAL.en}" (English) and nothing else. Don't add information.\n3. When the text answers the question, begin by quoting the most relevant sentence verbatim in 「」 (Japanese) or quotation marks (English), then explain in 1-2 full sentences, in the user's language, how that quote answers the question. Never reply with only the quote.\n4. Write any citation in the same language as the answer: in Japanese write （1ページ）, not 'Page 1'.`;
 
   return await SystemPromptVariables.expandSystemPromptVariables(
     basePrompt,

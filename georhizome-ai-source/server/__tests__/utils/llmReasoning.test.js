@@ -5,6 +5,7 @@ const {
   loadLlmReasoning,
   applySoftSwitch,
   groundingReminder,
+  REFUSAL,
   restoreThinkOpen,
   reasoningApplies,
 } = require("../../utils/helpers/llmReasoning");
@@ -109,6 +110,19 @@ describe("llmReasoning", () => {
     const en = groundingReminder("Who is the narrator?");
     expect(/in English/.test(en)).toBe(true);
     expect(/[\u3040-\u30ff]/.test(en)).toBe(false);
+  });
+  test("REFUSAL constants match the shared config file and reminders carry them", () => {
+    const j = JSON.parse(
+      fs.readFileSync(
+        path.resolve(__dirname, "../../../../config/refusal_phrases.json"),
+        "utf-8"
+      )
+    );
+    expect(REFUSAL).toEqual(j);
+    expect(REFUSAL.ja).toBe("資料に記載がありません");
+    expect(REFUSAL.en).toBe("This is not stated in the documents.");
+    expect(groundingReminder("冒頭は？")).toContain("「資料に記載がありません」");
+    expect(groundingReminder("Who?")).toContain(REFUSAL.en);
   });
   test("groundingReminder stays short: sentences + same-language citation, no output-structure plan", () => {
     const ja = groundingReminder("冒頭の一文は？");

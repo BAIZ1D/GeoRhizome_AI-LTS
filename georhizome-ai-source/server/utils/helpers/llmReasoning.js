@@ -11,6 +11,32 @@
 const fs = require("fs");
 const path = require("path");
 
+const REFUSAL_FALLBACK = {
+  ja: "資料に記載がありません",
+  en: "This is not stated in the documents.",
+};
+
+/** Shared with the CI QA scorer; /config (container) then repo config/. */
+function loadRefusal() {
+  const candidates = [
+    "/config/refusal_phrases.json",
+    path.resolve(__dirname, "../../../../config/refusal_phrases.json"),
+  ];
+  for (const p of candidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const j = JSON.parse(fs.readFileSync(p, "utf-8"));
+      if (typeof j?.ja === "string" && typeof j?.en === "string")
+        return { ja: j.ja, en: j.en };
+    } catch {
+      /* fall through to fallback */
+    }
+  }
+  return { ...REFUSAL_FALLBACK };
+}
+
+const REFUSAL = loadRefusal();
+
 const FALLBACK = { enabled: true, soft_switch: "/think", forced_open: false };
 
 function resolveConfigPath() {
@@ -161,11 +187,12 @@ function groundingReminder(userPrompt) {
     ? userPrompt.map((p) => p?.text || "").join(" ")
     : String(userPrompt || "");
   if (JA_RE.test(text))
-    return "上の文脈だけを根拠に、日本語で答えてください。根拠となる文を文脈から一字一句そのまま「」で引用し、その後に日本語の文で簡潔に答えてください。出典は（1ページ）のように日本語で書いてください。\n";
-  return "Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then answer briefly in full sentences. Write any page citation in English, e.g. (page 1).\n";
+    return `上の文脈だけを根拠に、日本語で答えてください。根拠となる文を文脈から一字一句そのまま「」で引用し、その後に日本語の文で簡潔に答えてください。出典は（1ページ）のように日本語で書いてください。文脈に答えがなければ「${REFUSAL.ja}」と答えてください。\n`;
+  return `Answer only from the context above, in English. Quote the supporting sentence from the context verbatim, then answer briefly in full sentences. Write any page citation in English, e.g. (page 1). If the context has no answer, reply "${REFUSAL.en}"\n`;
 }
 
 module.exports = {
+  REFUSAL,
   loadLlmReasoning,
   reasoningApplies,
   applySoftSwitch,

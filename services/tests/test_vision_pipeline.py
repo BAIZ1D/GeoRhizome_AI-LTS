@@ -273,6 +273,66 @@ def test_progress_templates_japanese_and_structured(pipe, stub, tmp_path):
     assert "Parsing" not in prog["message"]
 
 
+# --- 22-07: pre-filter (D8) + heading strips (D11) -------------------------------------
+def _cand_pdf(path, rects, text_rect=None):
+    doc = fitz.open()
+    page = doc.new_page()
+    if text_rect is not None:
+        page.insert_textbox(text_rect, "あ" * 400, fontname="japan", fontsize=11)
+    for r in rects:
+        page.insert_image(fitz.Rect(*r), stream=_png(600, 60), keep_proportion=False)
+    doc.save(path)
+    return fitz.open(path)[0]
+
+
+def test_prefilter_thresholds(pipe, tmp_path):
+    vcfg = pipe.vision_client.load_vision_config()
+    page = _cand_pdf(str(tmp_path / "c.pdf"), [
+        (50, 100, 215, 110),    # 165x10 strip: kept, heading
+        (50, 150, 350, 152),    # 300x2 hairline: dropped
+        (50, 200, 550, 210),    # 500x10 aspect 50: dropped
+        (50, 300, 200, 360),    # ordinary figure: kept, not heading
+    ])
+    cands = pipe.picture_candidates(page, vcfg)
+    got = [(round(c["bbox"][1]), c["heading"]) for c in cands]
+    assert got == [(100, True), (300, False)]
+
+
+def test_prefilter_native_covered_and_area(pipe, tmp_path):
+    vcfg = pipe.vision_client.load_vision_config()
+    page = _cand_pdf(str(tmp_path / "c.pdf"), [(50, 50, 500, 150)], text_rect=fitz.Rect(40, 40, 520, 200))
+    assert pipe.picture_candidates(page, vcfg) == []
+    vcfg = dict(vcfg, prefilter=dict(vcfg["prefilter"], min_area_ratio=0.5))
+    page = _cand_pdf(str(tmp_path / "d.pdf"), [(50, 300, 200, 360)])
+    assert pipe.picture_candidates(page, vcfg) == []
+
+
+def test_prefilter_thresholds_from_config_and_disable(pipe, tmp_path):
+    vcfg = pipe.vision_client.load_vision_config()
+    page = _cand_pdf(str(tmp_path / "c.pdf"), [(50, 150, 350, 152)])
+    assert pipe.picture_candidates(page, vcfg) == []
+    off = dict(vcfg, prefilter=dict(vcfg["prefilter"], enabled=False))
+    assert len(pipe.picture_candidates(page, off)) == 1
+    # missing block -> documented fallbacks apply
+    bare = {k: v for k, v in vcfg.items() if k != "prefilter"}
+    assert pipe.picture_candidates(page, bare) == []
+
+
+def test_heading_strip_emitted_as_heading_not_figure(pipe, stub, tmp_path):
+    stub.text = "第二章 施工基準"
+    doc = fitz.open()
+    page = doc.new_page()
+    _jp(page, 60, PARA1)
+    page.insert_image(fitz.Rect(100, 200, 265, 210), stream=_png(660, 40), keep_proportion=False)
+    _jp(page, 400, PARA2)
+    pdf = str(tmp_path / "h.pdf")
+    doc.save(pdf)
+    out = _run(pipe, pdf, vision=True)
+    assert "\n## 第二章 施工基準" in out
+    assert pipe.VLM_FIGURE_OPEN not in out
+
+
+# runs last: main() reroutes parser messages globally, which disturbs later pymupdf4llm calls
 def test_main_vision_flag_parsing(pipe, tmp_path, monkeypatch, capsys):
     seen = {}
     monkeypatch.setattr(pipe, "process_pdf", lambda p, vision=False, client=None: seen.setdefault("v", vision) or "x")

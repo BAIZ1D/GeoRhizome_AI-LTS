@@ -33,6 +33,7 @@ except Exception:  # pragma: no cover
 
 # Markers of additive (phase 21) content. clean_text() does not touch them: they are
 # inserted after cleaning, and must stay out of its comment-stripping regexes.
+HEADING_MARK = "\x00H"  # internal: VLM text of a heading strip (D11), emitted as a markdown heading
 VLM_FIGURE_OPEN = "<!-- VLM figure -->"
 VLM_FIGURE_CLOSE = "<!-- /VLM figure -->"
 EDGES_OPEN = "<!-- Flowchart edges -->"
@@ -377,7 +378,11 @@ def insert_figures(md: str, figures: List[Tuple[Tuple[float, float, float, float
         placed.append((pos, order, text))
     out = md
     for pos, _order, text in sorted(placed, key=lambda t: (t[0], t[1]), reverse=True):
-        out = out[:pos] + f"\n\n{VLM_FIGURE_OPEN}\n{text}\n{VLM_FIGURE_CLOSE}\n\n" + out[pos:]
+        if text.startswith(HEADING_MARK):
+            block = "## " + text[len(HEADING_MARK):]
+        else:
+            block = f"{VLM_FIGURE_OPEN}\n{text}\n{VLM_FIGURE_CLOSE}"
+        out = out[:pos] + f"\n\n{block}\n\n" + out[pos:]
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
@@ -392,6 +397,51 @@ def _overlap(bbox: Tuple[float, float, float, float], blocks_xy: List[Tuple[floa
     return min(covered / area, 1.0)
 
 
+PREFILTER_FALLBACKS: Dict[str, Any] = {
+    "enabled": True,
+    "min_short_side_pt": 6.0,  # hairline rules / underlines
+    "max_aspect_ratio": 40.0,  # extreme strips (page borders, separators)
+    "min_area_ratio": 0.0005,  # of page area; glyph markers / bullets
+    "max_native_overlap": 0.5,  # covered by the page's own text layer
+    "heading_min_aspect": 8.0,  # heading strips ~10 pt tall, 14-26:1 (D11)
+    "heading_max_short_side_pt": 16.0,
+}
+
+
+def prefilter_config(vcfg: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = dict(PREFILTER_FALLBACKS)
+    over = (vcfg or {}).get("prefilter")
+    if isinstance(over, dict):
+        for k, default in PREFILTER_FALLBACKS.items():
+            v = over.get(k)
+            if isinstance(default, bool):
+                if isinstance(v, bool):
+                    cfg[k] = v
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                cfg[k] = float(v)
+    return cfg
+
+
+def prefilter_picture(bbox: Tuple[float, float, float, float], overlap: float, page_area: float,
+                      pcfg: Dict[str, Any]) -> Tuple[bool, bool]:
+    """(keep, is_heading_strip) from the display geometry of an embedded picture (D8/D11)."""
+    if not pcfg["enabled"]:
+        return True, False
+    w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    short, long_ = min(w, h), max(w, h)
+    if short < float(pcfg["min_short_side_pt"]):
+        return False, False
+    aspect = long_ / short
+    if aspect > float(pcfg["max_aspect_ratio"]):
+        return False, False
+    if page_area and (w * h) / page_area < float(pcfg["min_area_ratio"]):
+        return False, False
+    if overlap >= float(pcfg["max_native_overlap"]):
+        return False, False
+    heading = aspect >= float(pcfg["heading_min_aspect"]) and short <= float(pcfg["heading_max_short_side_pt"])
+    return True, heading
+
+
 def picture_candidates(page: Any, vcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Embedded raster pictures eligible for the VLM, in reading order (top to bottom).
     Glyph markers (longest source side <= small_raster.skip_max_side_px) and pictures
@@ -404,6 +454,8 @@ def picture_candidates(page: Any, vcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     except Exception:
         return out
     dpi = float(vcfg["dpi"])
+    pcfg = prefilter_config(vcfg)
+    page_area = float(page.rect.width * page.rect.height)
     for info in infos:
         bbox = tuple(float(v) for v in info.get("bbox", ()))
         if len(bbox) != 4 or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
@@ -420,7 +472,10 @@ def picture_candidates(page: Any, vcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
         overlap = _overlap(bbox, text_boxes)
         if vision_client.covered_by_native(overlap, vcfg):
             continue
-        out.append({"bbox": bbox, "overlap": overlap})
+        keep, heading = prefilter_picture(bbox, overlap, page_area, pcfg)
+        if not keep:
+            continue
+        out.append({"bbox": bbox, "overlap": overlap, "heading": heading})
     out.sort(key=lambda c: (c["bbox"][1], c["bbox"][0]))
     return out[: int(vcfg["max_images_per_page"])]
 
@@ -453,6 +508,8 @@ def vlm_figures(page: Any, vcfg: Dict[str, Any], client: Any, cands: List[Dict[s
             sys.stderr.write(f"[markitdown_ocr] VLM picture error: {e}\n")
             continue
         if text:
+            if cand.get("heading"):
+                text = HEADING_MARK + " ".join(text.split())
             found.append((cand["bbox"], text))
         else:
             sys.stderr.write(f"[markitdown_ocr] VLM picture dropped ({client.reason})\n")

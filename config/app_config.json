@@ -230,6 +230,16 @@
       "upscale_min_short_side_px": 150
     },
     "min_area_ratio": 0.02,
+    "_min_area_ratio_note": "legacy: figure_text() cluster threshold only; picture pre-filter uses vision.prefilter",
+    "prefilter": {
+      "enabled": true,
+      "min_short_side_pt": 6.0,
+      "max_aspect_ratio": 40.0,
+      "min_area_ratio": 0.0005,
+      "max_native_overlap": 0.5,
+      "heading_min_aspect": 8.0,
+      "heading_max_short_side_pt": 16.0
+    },
     "timeout_ms": 110000,
     "cold_timeout_ms": 300000,
     "overall_timeout_ms": 900000,

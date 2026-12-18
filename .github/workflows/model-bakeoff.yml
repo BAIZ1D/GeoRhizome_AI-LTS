@@ -55,7 +55,7 @@ jobs:
       HF_HUB_DISABLE_TELEMETRY: "1"
       PYTHONUTF8: "1"
       PINNED: ${{ needs.candidates.outputs.pinned }}
-      BUMPED: ${{ inputs.bumped_llama_cpp_version }}
+      BUMPED: ${{ inputs.bumped_llama_cpp_version || '0.3.38' }}  # push trigger has no inputs
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

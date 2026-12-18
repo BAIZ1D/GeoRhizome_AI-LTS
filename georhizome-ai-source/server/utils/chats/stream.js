@@ -4,6 +4,8 @@ const { WorkspaceChats } = require("../../models/workspaceChats");
 const { WorkspaceParsedFiles } = require("../../models/workspaceParsedFiles");
 const { getVectorDbClass, getLLMProvider } = require("../helpers");
 const { writeResponseChunk } = require("../helpers/chat/responses");
+const { loadAttachmentConfig } = require("../attachmentContext/config");
+const { selectForPrompt } = require("../attachmentContext/chatBudget");
 const { grepAgents } = require("./agents");
 const {
   grepCommand,
@@ -141,9 +143,22 @@ async function streamChatWithWorkspace(
     thread || null,
     user || null
   );
+  // D1/D4: with tiered attachments enabled, selection happens after the vector
+  // search against the assembled prompt; otherwise keep the legacy whole-file push.
+  const attachmentsTiered = loadAttachmentConfig().enabled !== false;
+  const pinnedCount = contextTexts.length;
+  const attachmentFiles = [];
   parsedFiles.forEach((doc) => {
     const { pageContent, ...metadata } = doc;
-    contextTexts.push(doc.pageContent);
+    if (attachmentsTiered) {
+      attachmentFiles.push({
+        name: metadata.title || metadata.filename || "attachment",
+        filename: metadata.filename,
+        content: pageContent,
+      });
+    } else {
+      contextTexts.push(pageContent);
+    }
     sources.push({
       text:
         pageContent.slice(0, 1_000) + "...continued on in source document...",
@@ -210,6 +225,37 @@ async function streamChatWithWorkspace(
   contextTexts = [...contextTexts, ...filledSources.contextTexts];
   sources = [...sources, ...vectorSearchResults.sources];
 
+  // Budgeted attachment selection (D1/D3/D4), placed right after pinned docs.
+  let attachmentNotices = [];
+  if (attachmentFiles.length) {
+    const systemPrompt = await chatPrompt(workspace, user, answerLength);
+    const nonAttachmentTexts = contextTexts;
+    const selection = await selectForPrompt({
+      files: attachmentFiles,
+      query: updatedMessage,
+      window: LLMConnector.promptWindowLimit(),
+      model: LLMConnector.model,
+      buildMessages: (attTexts) =>
+        LLMConnector.constructPrompt({
+          systemPrompt,
+          userPrompt: updatedMessage,
+          contextTexts: [
+            ...nonAttachmentTexts.slice(0, pinnedCount),
+            ...attTexts,
+            ...nonAttachmentTexts.slice(pinnedCount),
+          ],
+          chatHistory,
+          attachments,
+        }),
+    });
+    attachmentNotices = selection.notices;
+    contextTexts = [
+      ...nonAttachmentTexts.slice(0, pinnedCount),
+      ...selection.contextTexts,
+      ...nonAttachmentTexts.slice(pinnedCount),
+    ];
+  }
+
   // If in query mode and no context chunks are found from search, backfill, or pins -  do not
   // let the LLM try to hallucinate a response or use general knowledge and exit early
   if (chatMode === "query" && contextTexts.length === 0) {
@@ -253,6 +299,16 @@ async function streamChatWithWorkspace(
     },
     rawHistory
   );
+
+  // Surface attachment notices (D3) before the first token. Never statusResponse.
+  for (const code of attachmentNotices) {
+    writeResponseChunk(response, {
+      uuid,
+      type: "attachmentNotice",
+      code,
+      close: false,
+    });
+  }
 
   // If streaming is not explicitly enabled for connector
   // we do regular waiting of a response and send a single chunk.

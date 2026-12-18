@@ -243,6 +243,7 @@ const WorkspaceParsedFiles = {
           pageContent: data.pageContent,
           token_count_estimate: file.tokenCountEstimate,
           ...metadata,
+          filename: file.filename,
         });
       }
 

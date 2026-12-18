@@ -170,6 +170,7 @@ describe("selectAttachmentContext", () => {
       query: "第一条",
       window: 5600,
       fixedTokens: 1000,
+      vectorSearch: null,
       cfg,
     });
     expect(

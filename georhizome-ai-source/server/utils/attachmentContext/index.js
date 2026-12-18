@@ -3,6 +3,7 @@ const { computeBudget, countTokens, truncateToTokens } = require("./budget");
 const { chunkFile, pageCount } = require("./chunker");
 const { rankByBigram } = require("./lexical");
 const rerankerClient = require("../rerankerClient");
+const defaultVectorSearch = require("./vectorStore").vectorSearch;
 
 const NOTICE = Object.freeze({
   HEAD_ONLY: "ATTACHMENT_HEAD_ONLY",
@@ -52,7 +53,7 @@ async function selectAttachmentContext({
   query = "",
   window,
   fixedTokens = 0,
-  vectorSearch = null,
+  vectorSearch = defaultVectorSearch,
   cfg = loadAttachmentConfig(),
 } = {}) {
   const notices = [];

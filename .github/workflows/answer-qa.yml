@@ -1,0 +1,200 @@
+name: answer-qa
+
+# Phase 22 plan 09: known-answer QA on the real Windows CPU stack (D5/D6).
+# SECURITY: this workflow USES A SECRET (QA_KEY decrypts the committed ciphertext QA bundle).
+# windows-cpu-e2e.yml keeps its "No secrets" invariant and ignores these paths.
+# Only manual dispatch and push to ci/windows-e2e run it; there is NO pull_request trigger, so
+# fork runs never receive the secret. Logs and artifacts are metrics-only (ids, booleans, timings);
+# question, answer and document text never leave the runner. Plaintext is deleted in an always()
+# step. Never enable `set -x` / Set-PSDebug -Trace here (it would echo the environment).
+on:
+  workflow_dispatch:
+    inputs:
+      llm_candidate:
+        description: 'Candidate GGUF as "<hf_repo_id>::<filename>" (empty = catalog default model)'
+        type: string
+        default: ""
+      llama_cpp_version:
+        description: "llama-cpp-python version for this run (pinned default matches install.ps1)"
+        type: string
+        default: "0.3.19"
+  push:
+    branches:
+      - ci/windows-e2e
+    paths:
+      - "scripts/ci/qa/**"
+      - "scripts/eval/qa/**"
+      - "ci-artifacts/qa/**"
+      - "config/**"
+      - "georhizome-ai-source/server/utils/attachmentContext/**"
+      - "georhizome-ai-source/server/utils/chats/**"
+      - ".github/workflows/answer-qa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: answer-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  answer-qa:
+    runs-on: windows-2025
+    # Budget (minutes): install 25 + node setup 10 + service start/cold LLM load 15 + 24 questions
+    # (600 s cap each, typically far less) up to ~90 + teardown 5; 150 leaves margin.
+    timeout-minutes: 150
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+      QA_PLAIN: ${{ runner.temp }}\qa-plain
+      QA_WORK: ${{ runner.temp }}\qa-work
+      QA_OUT: ${{ github.workspace }}\qa-out
+    steps:
+      - name: Enable git long paths
+        shell: powershell
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: georhizome-ai-source/.nvmrc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cache\huggingface\hub
+            ~\.georhizome\storage\models
+          key: ${{ runner.os }}-models-${{ hashFiles('config/app_config.json') }}-v1
+
+      - name: Unit tests and workflow sanity (no secrets involved)
+        shell: bash
+        run: |
+          python -m pip install --quiet pyyaml pytest
+          python -m pytest services/tests/test_qa_scoring.py services/tests/test_check_qa_gate.py -q
+          node --test scripts/ci/qa/run_qa.test.mjs
+          python -c "import yaml;d=yaml.safe_load(open('.github/workflows/answer-qa.yml'));assert 'jobs' in d"
+
+      - name: Decrypt QA bundle (QA_KEY, sha256 verified)
+        shell: bash
+        env:
+          QA_KEY: ${{ secrets.QA_KEY }}
+        run: |
+          set +x
+          bash scripts/ci/qa/decrypt_qa_bundle.sh "$QA_PLAIN"
+
+      - name: Install (installers/install.ps1, user path, docker shim running)
+        shell: powershell
+        env:
+          GR_UNATTENDED: "1"
+          GR_LOCAL_SOURCE: ${{ github.workspace }}
+        run: scripts\ci\windows\install_userpath_cases.ps1 -Cases running
+
+      - name: Setup node deps
+        shell: powershell
+        run: scripts\ci\windows\setup_node.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      - name: Apply native env
+        shell: powershell
+        run: scripts\ci\windows\apply_native_env.ps1 -Root "$env:USERPROFILE\.georhizome\source"
+
+      # One step: the runner kills every process a step started when the step ends (see run_stack.ps1),
+      # so launch -> start services -> QA -> score -> gate -> teardown share this step.
+      - name: Run stack, QA, score and gate
+        id: qa
+        shell: powershell
+        env:
+          LLM_CANDIDATE: ${{ inputs.llm_candidate }}
+          LLAMA_CPP_VERSION: ${{ inputs.llama_cpp_version }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $Root = Join-Path $env:USERPROFILE '.georhizome\source'
+          $here = Join-Path $env:GITHUB_WORKSPACE 'scripts\ci\windows'
+          $py = Join-Path $Root '.venv\Scripts\python.exe'
+          New-Item -ItemType Directory -Force -Path $env:QA_WORK, $env:QA_OUT | Out-Null
+          $rc = 0
+
+          # llama-cpp-python override (non-default only); candidate GGUF (empty = catalog default).
+          if ($env:LLAMA_CPP_VERSION -and $env:LLAMA_CPP_VERSION -ne '0.3.19') {
+            & $py -m pip install "llama-cpp-python[server]==$($env:LLAMA_CPP_VERSION)" --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+            if ($LASTEXITCODE -ne 0) { Write-Host '[FAIL] llama-cpp-python override'; exit 1 }
+          }
+          if ($env:LLM_CANDIDATE) {
+            $parts = $env:LLM_CANDIDATE -split '::'
+            if ($parts.Count -ne 2) { Write-Host '[FAIL] llm_candidate must be repo::filename'; exit 1 }
+            $models = Join-Path $env:USERPROFILE '.georhizome\storage\models'
+            & (Join-Path $Root ".venv\Scripts\hf.exe") download $parts[0] $parts[1] --local-dir $models
+            if ($LASTEXITCODE -ne 0) { Write-Host '[FAIL] candidate download'; exit 1 }
+            $am = Join-Path $Root 'config\active_models.json'
+            $j = if (Test-Path $am) { Get-Content $am -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+            if (-not $j.generative) { $j | Add-Member -NotePropertyName generative -NotePropertyValue ([pscustomobject]@{}) -Force }
+            $j.generative | Add-Member -NotePropertyName model_id -NotePropertyValue $parts[1] -Force
+            $j | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $am
+            Write-Host "[INFO] candidate GGUF active: $($parts[1])"
+          }
+
+          & (Join-Path $here 'assert_ports_free.ps1')
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & (Join-Path $here 'launch_shortcut.ps1') -Tag '1'
+          if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          if ($rc -eq 0) {
+            & (Join-Path $here 'start_services.ps1') -Root $Root
+            if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          }
+          if ($rc -eq 0) {
+            # Output is ids/booleans/timings only; the driver never prints question or answer text.
+            & node scripts/ci/qa/run_qa.mjs --qa-dir $env:QA_PLAIN --workdir $env:QA_WORK --base http://127.0.0.1:3001 `
+              --timeout-s 600 --deadline-s 300 --python $py --out (Join-Path $env:QA_OUT 'qa-metrics.jsonl') --summary (Join-Path $env:QA_OUT 'summary.json')
+            if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          }
+          if ($rc -eq 0) {
+            & $py scripts/ci/qa/check_qa_gate.py --summary (Join-Path $env:QA_OUT 'summary.json') | Tee-Object -FilePath (Join-Path $env:QA_OUT 'gate.txt')
+            if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          }
+
+          # Always tear down (stop flag -> ports free), even after failures.
+          & (Join-Path $here 'stop_and_assert.ps1') -Root $Root
+          exit $rc
+
+      - name: Summary (numeric only)
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## answer-qa"
+            echo "step outcome: ${{ steps.qa.outcome }}"
+            echo "llm_candidate: ${{ inputs.llm_candidate || '(catalog default)' }}"
+            if [ -f qa-out/summary.json ]; then echo '```json'; cat qa-out/summary.json; echo; echo '```'; fi
+            if [ -f qa-out/gate.txt ]; then cat qa-out/gate.txt; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload metrics (numeric only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: answer-qa-metrics
+          if-no-files-found: ignore
+          path: |
+            qa-out/qa-metrics.jsonl
+            qa-out/qa-timings.jsonl
+            qa-out/summary.json
+            qa-out/gate.txt
+
+      - name: Delete decrypted plaintext and runtime files
+        if: always()
+        shell: powershell
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $env:QA_PLAIN, $env:QA_WORK
+          $src = Join-Path $env:USERPROFILE '.georhizome\source\georhizome-ai-source\server\storage'
+          foreach ($d in 'documents', 'direct-uploads', 'attachment-index') {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $src $d)
+          }
+          Get-ChildItem -Path $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $src -Recurse -Filter '*.progress' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+          exit 0

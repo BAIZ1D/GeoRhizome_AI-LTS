@@ -15,6 +15,12 @@ on:
       - "services/tests/test_check_vision_gate.py"
       - "services/tests/test_vision_metrics.py"
       - "services/tests/stub_llama_server.py"
+      - "scripts/ci/qa/**"
+      - "scripts/eval/qa/**"
+      - "ci-artifacts/qa/**"
+      - ".github/workflows/answer-qa.yml"
+      - "services/tests/test_qa_scoring.py"
+      - "services/tests/test_check_qa_gate.py"
 
 permissions:
   contents: read
